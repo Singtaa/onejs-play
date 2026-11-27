@@ -88,6 +88,22 @@ export interface TiledNav extends Nav {
     exportTiles(): Uint8Array
     /** What became of `kept`: how many tiles were taken in, or why none were. Null when none was given. */
     readonly kept: KeptTiles | null
+    /**
+     * The floor a walker standing at `from` can get to on this nav: ask it whether a point is on that floor, height
+     * and all, and for the nearest point on that floor to any place. It follows the nav: when tiles are built or
+     * dropped it finds that floor again the next time it is asked. Null when `from` is not on the floor.
+     */
+    reach(from: Vec3): NavReach | null
+}
+
+/** The floor reached from one place (TiledNav.reach). */
+export interface NavReach {
+    /** Its polygons, as the nav stands now. */
+    readonly polygons: number
+    /** Whether there is floor of it under or beside `point`: within four radii across and one walker's height up or down. */
+    on(point: Vec3): boolean
+    /** The point of it nearest `point`, or null if none is within `within` metres (any distance when absent). */
+    nearest(point: Vec3, within?: number): Vec3 | null
 }
 
 /** A tiled nav's options. */
@@ -271,9 +287,13 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
     /** The query's nodes, grown to the polygons built (navNodes), and its polygons now. */
     private nodes = 0
     private polyCount = 0
+    /** Counts every tile added or removed: a NavReach made before a change finds its floor again. */
+    private shape = 0
+    private readonly height: number
     private readonly filter: any
     private readonly ctx: any
-    private readonly reach: { x: number, y: number, z: number }
+    /** How far from the floor a way's ends and `nearest` look (navReach). */
+    private readonly ends: { x: number, y: number, z: number }
     private readonly entries = new Map<B, Entry>()
     private readonly byTile = new Map<number, Set<B>>()
     private readonly marksByTile = new Map<number, Set<Mark>>()
@@ -312,7 +332,8 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         this.fitQuery()
         this.filter = new R.QueryFilter()
         this.ctx = new R.RecastBuildContext()
-        this.reach = navReach(radius, height)
+        this.ends = navReach(radius, height)
+        this.height = height
         this.unwatch = source.watch((b) => {
             if (b === null) this.rescan = true
             else this.changed.add(b)
@@ -450,6 +471,7 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
             if (R.statusFailed(added.status)) throw new Error(`adding it (${R.statusToReadableString(added.status)})`)
             this.built.set(k, added.tileRef)
             this.polyCount += this.polygonsOf(added.tileRef)
+            this.shape++
         } catch (e) {
             // Not known: tried again when next stale.
             this.held.delete(k)
@@ -507,6 +529,7 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         if (old === undefined) return
         this.polyCount -= this.polygonsOf(old)
         this.navMesh.removeTile(old)
+        this.shape++
         this.built.delete(k)
     }
 
@@ -602,6 +625,7 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         this.nodes = 0
         this.navMesh.destroy()
         this.navMesh = mesh
+        this.shape++
         for (const [k, ref] of taken) {
             this.built.set(k, ref)
             this.polyCount += this.polygonsOf(ref)
@@ -705,19 +729,85 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         for (const name of Object.keys(o.cost ?? {})) if (!this.areas.has(name)) this.unknownArea(name)
         f.includeFlags = 0xffff
         f.excludeFlags = exclude
-        return wayOn(this.R, this.query, from, to, this.reach, f, this.nodes)
+        return wayOn(this.R, this.query, from, to, this.ends, f, this.nodes)
     }
 
     nearest(point: Vec3, within?: number): Vec3 | null {
         this.live()
         // Any floor, an avoided area's included: what is nearest does not depend on a path's wishes.
         this.filter.excludeFlags = 0
-        return nearestOn(this.query, point, this.reach, within, this.filter)
+        return nearestOn(this.query, point, this.ends, within, this.filter)
     }
 
     polygons(): { positions: Float32Array, indices: Uint32Array } {
         this.live()
         return floorOf(this.R, this.navMesh)
+    }
+
+    reach(from: Vec3): NavReach | null {
+        this.live()
+        const R = this.R, at = { x: from[0], y: from[1], z: from[2] }
+        let shape = -1, refs = new Set<number>()
+        // Every polygon a walk from `from` gets to, along the nav's own links (off-mesh ones too): Detour's
+        // findPolysAroundCircle with no edge to the circle and room for every polygon. Its nodes are the query's,
+        // which hold four a polygon (fitQuery), so it cannot run out short of the floor; if Detour ever says it did, or
+        // that its room was too small, that is an error, never a smaller floor.
+        const flood = (): boolean => {
+            if (shape === this.shape) return refs.size > 0
+            this.live()
+            shape = this.shape
+            refs = new Set()
+            this.filter.excludeFlags = 0
+            const start = this.query.findNearestPoly(at, { halfExtents: this.ends, filter: this.filter }).nearestRef
+            if (start === 0) return false
+            const r = this.query.findPolysAroundCircle(start, at, 1e9, { filter: this.filter, maxPolys: Math.max(1, this.polyCount) })
+            if (!R.statusSucceed(r.status) || (r.status & (R.Detour.DT_OUT_OF_NODES | R.Detour.DT_BUFFER_TOO_SMALL)) !== 0)
+                throw new Error(`[oj] nav.reach: the floor from ${from.join(", ")} was not all found (${R.statusToReadableString(r.status)}; ${this.polyCount} polygons, ${this.nodes} nodes)`)
+            for (let i = 0; i < r.resultCount; i++) refs.add(r.resultRefs[i])
+            return true
+        }
+        if (!flood()) return null
+        const near = { x: this.ends.x, y: this.height, z: this.ends.z }
+        const query = () => this.query
+        return {
+            get polygons() { flood(); return refs.size },
+            on: (point: Vec3): boolean => {
+                if (!flood()) return false
+                this.filter.excludeFlags = 0
+                const p = { x: point[0], y: point[1], z: point[2] }, r = query().findNearestPoly(p, { halfExtents: near, filter: this.filter })
+                if (!R.statusSucceed(r.status) || r.nearestRef === 0 || !refs.has(r.nearestRef)) return false
+                // Detour finds a polygon by its bounds: a ledge's sloped polygon reaches down into the box over a dip it
+                // does not cover. Its own nearest point says: within the box across, and a walker's height up or down.
+                const q = r.nearestPoint
+                return Math.abs(q.y - p.y) <= near.y && Math.hypot(q.x - p.x, q.z - p.z) <= near.x
+            },
+            // Boxes doubling from a metre: the best of its polygons in a box is the nearest of all once it is no
+            // farther than the box's half-width, since anything nearer would lie inside it.
+            nearest: (point: Vec3, within?: number): Vec3 | null => {
+                if (within !== undefined && !(within >= 0)) throw new Error(`[oj] nav.reach nearest: within is metres, not ${within}`)
+                if (!flood()) return null
+                const p = { x: point[0], y: point[1], z: point[2] }, most = within ?? Infinity
+                this.filter.excludeFlags = 0
+                let best: Vec3 | null = null, bd = Infinity
+                for (let e = 1; ; e *= 2) {
+                    const box = Math.min(e, most)
+                    // Room for every polygon in the box: asked again with twice the room while Detour says too small.
+                    let q: any
+                    for (let room = 256; ; room *= 2) {
+                        q = query().queryPolygons(p, { x: box, y: box, z: box }, { filter: this.filter, maxPolys: room })
+                        if ((q.status & R.Detour.DT_BUFFER_TOO_SMALL) === 0 || room >= this.polyCount) break
+                    }
+                    for (const ref of q.polyRefs as number[]) {
+                        if (!refs.has(ref)) continue
+                        const c = query().closestPointOnPoly(ref, p)
+                        if (!R.statusSucceed(c.status)) continue
+                        const d = Math.hypot(c.closestPoint.x - p.x, c.closestPoint.y - p.y, c.closestPoint.z - p.z)
+                        if (d < bd) { bd = d; best = Object.freeze([c.closestPoint.x, c.closestPoint.y, c.closestPoint.z]) as unknown as Vec3 }
+                    }
+                    if (bd <= box || box >= most || e >= 1 << 16) return bd <= most ? best : null
+                }
+            },
+        }
     }
 
     dispose(): void {
