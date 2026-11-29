@@ -98,8 +98,7 @@ export type {
     BoxOptions, SphereOptions, CapsuleOptions, CharacterOptions, MeshOptions, MeshSource, HeightfieldOptions, Place, Places, Motions,
     BoxShapeOptions, SphereShapeOptions, CapsuleShapeOptions, ClearSpotOptions, SlideOptions, Slid, SightOptions, Sight,
 } from "./physics3d/world"
-export type { Nav, NavOptions } from "./nav/nav"
-export type { TiledNav, TiledNavOptions, KeptTiles, NavReach, NavBox, NavMark, NavMarkOptions, PathOptions } from "./nav/tiled"
+export type { Nav, NavOptions, TiledNav, TiledNavOptions, KeptTiles, NavReach, NavBox, NavMark, NavMarkOptions, PathOptions } from "./nav/types"
 
 // 3D models behind the cart's UI.
 export { loadModel, setLoadBudget, useModel, useScene, createScene, SCENE_DEFAULTS } from "./models"
