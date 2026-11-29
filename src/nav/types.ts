@@ -17,6 +17,17 @@ export interface NavOptions {
     slope?: number
     /** The grid the floor is measured on, in metres. A third of the radius by default; smaller is finer and slower to build. */
     cell?: number
+    /**
+     * Metres between the points where the floor's height is measured, so a
+     * path's corners and `nearest` follow the ground as it rises and falls.
+     * Six cells by default, and no finer than about a cell. Larger builds
+     * faster and follows small bumps less. A finer `cell` taken for
+     * steeper slopes need not measure the height finer too: give this the
+     * coarser cell's value.
+     */
+    floorSample?: number
+    /** How far, in metres, the floor's height may stray from the ground before another point is measured. Half a cell by default. */
+    floorError?: number
     /** Only bodies on these layers count. Every static, solid body by default. */
     only?: readonly string[]
     /**

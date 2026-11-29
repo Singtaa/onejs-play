@@ -239,11 +239,16 @@ export function navConfig(R: Recast, cs: number, o: NavOptions, extra: { tileSiz
         walkableClimb: Math.floor((o.stepHeight ?? NAV_DEFAULTS.stepHeight) / ch),
         walkableSlopeAngle: o.slope ?? NAV_DEFAULTS.slope,
     })
-    // Areas squared, detail distances in world units. detailSampleDist is counted in cells, and under 0.9 crashes Recast.
+    const sample = o.floorSample, error = o.floorError
+    if (sample !== undefined && !(sample > 0 && Number.isFinite(sample))) throw new Error(`[oj] world.nav: floorSample is metres between the floor's height points, more than 0, not ${sample}`)
+    if (error !== undefined && !(error >= 0 && Number.isFinite(error))) throw new Error(`[oj] world.nav: floorError is metres the floor's height may stray, not ${error}`)
+    // Areas squared, detail distances in world units: by default Recast's 6 cells apart and one cell height (half a
+    // cell) of error. Recast's least sample distance is 0.9 cells, so finer is held there; 0, which generateSoloNavMesh
+    // passes below that, crashes buildPolyMeshDetail (memory access out of bounds, 29 Nov 2026), so it is never given.
     c.minRegionArea = c.minRegionArea * c.minRegionArea
     c.mergeRegionArea = c.mergeRegionArea * c.mergeRegionArea
-    c.detailSampleDist = c.detailSampleDist < 0.9 ? 0 : cs * c.detailSampleDist
-    c.detailSampleMaxError = ch * c.detailSampleMaxError
+    c.detailSampleDist = sample === undefined ? cs * c.detailSampleDist : Math.max(sample, cs * 0.9)
+    c.detailSampleMaxError = error ?? ch * c.detailSampleMaxError
     return c
 }
 
