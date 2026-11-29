@@ -92,9 +92,22 @@ export interface TiledNavInternal extends TiledNav {
 export async function buildTiledNav<B extends object>(source: NavSource<B>, o: TiledNavOptions): Promise<TiledNavInternal> {
     const R = await loadRecast()
     const nav = new TiledNavImpl(R, source, o)
-    if (o.kept === undefined) nav.update(Infinity)
-    else nav.take(o.kept)
+    if (o.kept !== undefined) nav.take(o.kept)
+    else if (o.later !== true) nav.update(Infinity)
     return nav
+}
+
+/** A box's corners on the ground, x and z in turn, turned as an actor's yaw turns it: yaw 90 turns +z to +x. */
+function footprint(box: NavBox, who: string): number[] {
+    const [x, y, z] = box.at, [sx, sy, sz] = box.size
+    if (![x, y, z, sx, sy, sz].every(Number.isFinite) || !(sx > 0 && sy > 0 && sz > 0)) throw new Error(`[oj] ${who}: a box has a finite at and a positive size`)
+    const a = ((box.yaw ?? 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a)
+    const poly: number[] = []
+    for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+        const lx = (u * sx) / 2, lz = (v * sz) / 2
+        poly.push(x + lx * c + lz * s, z - lx * s + lz * c)
+    }
+    return poly
 }
 
 /** What a kept tile was built from, as two 32 bit lanes. Equal inputs, in any order of bodies, marks and solids, hash equal. */
@@ -257,9 +270,9 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
 
     // ---------- following the world ----------
 
-    /** The tiles whose build reads geometry between these x and z bounds. */
-    private tilesOver(minX: number, maxX: number, minZ: number, maxZ: number): number[] {
-        const apron = this.border * this.cs, w = this.tileSize
+    /** The tiles whose build reads geometry between these x and z bounds, or with no apron, the tiles whose squares hold them. */
+    private tilesOver(minX: number, maxX: number, minZ: number, maxZ: number, apron = this.border * this.cs): number[] {
+        const w = this.tileSize
         const out: number[] = []
         const x0 = Math.floor((minX - apron) / w), x1 = Math.floor((maxX + apron) / w)
         const z0 = Math.floor((minZ - apron) / w), z1 = Math.floor((maxZ + apron) / w)
@@ -319,13 +332,14 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         this.changed.clear()
     }
 
-    update(ms: number = this.budget): number {
+    update(ms: number = this.budget, near?: Vec3): number {
         this.live()
+        if (near !== undefined && !(Array.isArray(near) && near.length >= 3 && near.every(Number.isFinite))) throw new Error(`[oj] nav.update: near is a point [x, y, z], not ${JSON.stringify(near)}`)
         const start = navClock.now()
         this.settle()
         if (!(ms > 0)) return this.stale.size
         let n = 0
-        for (const k of this.stale) {
+        for (const k of near === undefined ? this.stale : this.nearestFirst(near)) {
             // At least one a call, so a frame always gets somewhere, then while the time lasts.
             if (n++ > 0 && navClock.now() - start >= ms) break
             this.stale.delete(k)
@@ -333,6 +347,24 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         }
         this.fitQuery()
         return this.stale.size
+    }
+
+    /** The stale tiles by how far their middles are from `p` across the ground, nearest first; equal ones in the order they went stale. */
+    private nearestFirst(p: Vec3): number[] {
+        const w = this.tileSize, far = new Map<number, number>()
+        for (const k of this.stale) {
+            const [tx, tz] = unkey(k)
+            far.set(k, Math.hypot((tx + 0.5) * w - p[0], (tz + 0.5) * w - p[2]))
+        }
+        return [...this.stale].sort((a, b) => far.get(a)! - far.get(b)!)
+    }
+
+    ready(box: NavBox): boolean {
+        this.live()
+        const poly = footprint(box, "nav.ready")
+        this.settle()
+        const xs = poly.filter((_, i) => i % 2 === 0), zs = poly.filter((_, i) => i % 2 === 1)
+        return this.tilesOver(Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs), 0).every((k) => !this.stale.has(k))
     }
 
     // ---------- one tile ----------
@@ -557,15 +589,8 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
 
     private addMark(box: NavBox, area: number): NavMark {
         this.live()
-        const [x, y, z] = box.at, [sx, sy, sz] = box.size
-        if (![x, y, z, sx, sy, sz].every(Number.isFinite) || !(sx > 0 && sy > 0 && sz > 0)) throw new Error("[oj] nav.block and nav.mark take a finite at and a positive size")
-        const a = ((box.yaw ?? 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a)
-        const poly: number[] = []
-        // Turned as an actor's yaw turns it: yaw 90 turns +z to +x.
-        for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
-            const lx = (u * sx) / 2, lz = (v * sz) / 2
-            poly.push(x + lx * c + lz * s, z - lx * s + lz * c)
-        }
+        const poly = footprint(box, "nav.block and nav.mark")
+        const [, y] = box.at, [, sy] = box.size
         const xs = poly.filter((_, i) => i % 2 === 0), zs = poly.filter((_, i) => i % 2 === 1)
         const m: Mark = {
             poly,

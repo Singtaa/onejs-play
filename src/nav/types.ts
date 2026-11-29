@@ -101,9 +101,18 @@ export interface TiledNav extends Nav {
      * than `ms` milliseconds have passed, and returns how many are still
      * stale. Any `ms` above 0 builds at least one. The world calls it after each
      * frame with the nav's `budget`; call it to catch up sooner, or with
-     * `budget: 0` to keep the timing yours.
+     * `budget: 0` to keep the timing yours. Given `near`, the tiles nearest
+     * that point across the ground are built first, so the floor where a
+     * game is about to walk comes before the floor far off.
      */
-    update(ms?: number): number
+    update(ms?: number, near?: Vec3): number
+    /**
+     * Whether the floor under `box` is built as the world stands now: no
+     * tile beneath it waits to be rebuilt. Only its ground plan counts, at
+     * and size across and its yaw; its height does not. A founding can wait
+     * on it before its walkers ask for paths.
+     */
+    ready(box: NavBox): boolean
     /** Tiles waiting to be rebuilt. */
     readonly pending: number
     /** Tiles built. */
@@ -150,6 +159,13 @@ export interface TiledNavOptions extends NavOptions {
      * builds every tile, as it would with none.
      */
     kept?: Uint8Array
+    /**
+     * Build nothing when made: `world.nav` resolves at once, and the tiles
+     * are built a `budget` at a time after each frame (or by your `update`
+     * calls), with `pending` counting down. For a world made a large piece
+     * at a time on a server, where one long build is a stalled tick.
+     */
+    later?: boolean
 }
 
 /** The answer to `kept`. */
