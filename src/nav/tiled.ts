@@ -91,7 +91,7 @@ export interface TiledNav extends Nav {
     /**
      * The floor a walker standing at `from` can get to on this nav: ask it whether a point is on that floor, height
      * and all, and for the nearest point on that floor to any place. It follows the nav: when tiles are built or
-     * dropped it finds that floor again the next time it is asked. Null when `from` is not on the floor.
+     * dropped it finds that floor again the next time it is asked. Null when `from` is not on the floor, as `on` measures it.
      */
     reach(from: Vec3): NavReach | null
 }
@@ -748,18 +748,30 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         this.live()
         const R = this.R, at = { x: from[0], y: from[1], z: from[2] }
         let shape = -1, refs = new Set<number>()
+        const near = { x: this.ends.x, y: this.height, z: this.ends.z }
+        // The polygon under or beside `p`, or 0. Detour finds a polygon by its bounds: a ledge's sloped polygon reaches
+        // down into the box over a dip it does not cover, and a floor's reaches across a gap wider than the box. Its own
+        // nearest point says: within the box across, and a walker's height up or down.
+        const floorAt = (p: { x: number, y: number, z: number }): number => {
+            this.filter.excludeFlags = 0
+            const r = this.query.findNearestPoly(p, { halfExtents: near, filter: this.filter })
+            if (!R.statusSucceed(r.status) || r.nearestRef === 0) return 0
+            const q = r.nearestPoint
+            return Math.abs(q.y - p.y) <= near.y && Math.hypot(q.x - p.x, q.z - p.z) <= near.x ? r.nearestRef : 0
+        }
         // Every polygon a walk from `from` gets to, along the nav's own links (off-mesh ones too): Detour's
         // findPolysAroundCircle with no edge to the circle and room for every polygon. Its nodes are the query's,
         // which hold four a polygon (fitQuery), so it cannot run out short of the floor; if Detour ever says it did, or
         // that its room was too small, that is an error, never a smaller floor.
         const flood = (): boolean => {
-            if (shape === this.shape) return refs.size > 0
+            // Asked first, before the floor found is reused: a disposed nav's query is freed memory.
             this.live()
+            if (shape === this.shape) return refs.size > 0
             shape = this.shape
             refs = new Set()
-            this.filter.excludeFlags = 0
-            const start = this.query.findNearestPoly(at, { halfExtents: this.ends, filter: this.filter }).nearestRef
+            const start = floorAt(at)
             if (start === 0) return false
+            this.filter.excludeFlags = 0
             const r = this.query.findPolysAroundCircle(start, at, 1e9, { filter: this.filter, maxPolys: Math.max(1, this.polyCount) })
             if (!R.statusSucceed(r.status) || (r.status & (R.Detour.DT_OUT_OF_NODES | R.Detour.DT_BUFFER_TOO_SMALL)) !== 0)
                 throw new Error(`[oj] nav.reach: the floor from ${from.join(", ")} was not all found (${R.statusToReadableString(r.status)}; ${this.polyCount} polygons, ${this.nodes} nodes)`)
@@ -767,19 +779,13 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
             return true
         }
         if (!flood()) return null
-        const near = { x: this.ends.x, y: this.height, z: this.ends.z }
         const query = () => this.query
         return {
             get polygons() { flood(); return refs.size },
             on: (point: Vec3): boolean => {
                 if (!flood()) return false
-                this.filter.excludeFlags = 0
-                const p = { x: point[0], y: point[1], z: point[2] }, r = query().findNearestPoly(p, { halfExtents: near, filter: this.filter })
-                if (!R.statusSucceed(r.status) || r.nearestRef === 0 || !refs.has(r.nearestRef)) return false
-                // Detour finds a polygon by its bounds: a ledge's sloped polygon reaches down into the box over a dip it
-                // does not cover. Its own nearest point says: within the box across, and a walker's height up or down.
-                const q = r.nearestPoint
-                return Math.abs(q.y - p.y) <= near.y && Math.hypot(q.x - p.x, q.z - p.z) <= near.x
+                const ref = floorAt({ x: point[0], y: point[1], z: point[2] })
+                return ref !== 0 && refs.has(ref)
             },
             // Boxes doubling from a metre: the best of its polygons in a box is the nearest of all once it is no
             // farther than the box's half-width, since anything nearer would lie inside it.
