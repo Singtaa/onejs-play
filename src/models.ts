@@ -865,10 +865,11 @@ export interface SkyOptions {
  * What shiny surfaces reflect. `"sky"`: a mesh or a model with a low `roughness` shows the
  * scene's sky, its gradient, the sun's glow and the fog's haze the way it faces, a mirror sharply
  * and a rough surface barely. `false`, the default, keeps the look every scene had before: one
- * flat colour, the ambient's average, in every direction. `"world"`, the world around a surface,
- * is not built yet.
+ * flat colour, the ambient's average, in every direction. Every lit surface adds a little of that
+ * colour, the roughest about a fiftieth of the ambient, which greys a warm material in shade;
+ * `"none"` reflects nothing at all. `"world"`, the world around a surface, is not built yet.
  */
-export type Reflections = "sky" | false
+export type Reflections = "sky" | "none" | false
 
 /**
  * Fog over the world, in the sky's horizon colour or else the background's unless given one.
@@ -912,7 +913,7 @@ export interface SceneOptions {
     background?: ColorInput
     /** A sky behind the world instead of the background colour. */
     sky?: SkyOptions | false
-    /** What shiny surfaces reflect: `false`, the ambient's flat colour, unless given `"sky"`. */
+    /** What shiny surfaces reflect: `false`, the ambient's flat colour, unless given `"sky"` or `"none"`. */
     reflections?: Reflections
     /** The pictures models given a `shine` read: none unless given. */
     shine?: ShinePictures | null
@@ -1057,7 +1058,8 @@ export interface Scene {
     sky(options?: SkyOptions | false): void
     /**
      * What shiny surfaces reflect. `"sky"` shows the scene's sky in them while it has one;
-     * `false`, the default, is the ambient's flat colour, as scenes had before runtime 1.8.
+     * `false`, the default, is the ambient's flat colour, as scenes had before runtime 1.8;
+     * `"none"` reflects nothing, so no surface takes on the ambient's colour as a film.
      *
      *     scene.reflections = "sky"
      */
@@ -1394,13 +1396,15 @@ const saidNoLender = new Set<string>()
 let saidNoSky = false
 /** Said once: a host without SetSkyReflect. */
 let saidNoSkyReflect = false
+/** Said once: a host without SetFlatReflection. */
+let saidNoFlatReflection = false
 let saidNoDrawCounts = false
 
 /** `v` if the bridge can draw it; it throws for anything else, before anything changes. */
 function checkReflections(v: unknown): Reflections {
-    if (v === "sky" || v === false) return v
+    if (v === "sky" || v === "none" || v === false) return v
     if (v === "world") throw new Error("[oj] scene.reflections \"world\" is not available yet: only \"sky\" is, from runtime 1.8.")
-    throw new Error(`[oj] scene.reflections takes "sky" or false, not ${JSON.stringify(v)}.`)
+    throw new Error(`[oj] scene.reflections takes "sky", "none" or false, not ${JSON.stringify(v)}.`)
 }
 
 type SkyNow = { top: ColorInput, horizon: ColorInput, bottom?: ColorInput, sun: { size: number, glow: number } | false, stars: number }
@@ -1857,6 +1861,17 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
             saidNoSkyReflect = true
         })
     }
+    // The ambient's flat reflection, which "none" turns off. Nothing is sent for a scene never
+    // asked for "none", and the bridge gives the scene's own back on dispose, as it does the ambient.
+    let flatOffSent = false
+    const applyFlatReflection = () => {
+        const off = reflectionsNow === "none"
+        if (off === flatOffSent) return
+        bridgeCall(b, "SetFlatReflection", () => { b.SetFlatReflection(!off); flatOffSent = off }, () => {
+            if (!saidNoFlatReflection) console.warn("[oj] scene.reflections \"none\" needs a newer OneJS: this host's ModelBridge has no SetFlatReflection (it came after runtime 1.12), so surfaces keep the ambient's flat reflection.")
+            saidNoFlatReflection = true
+        })
+    }
 
     let shineNow: ShinePictures | null = null
     const applyShine = (next: ShinePictures | null) => {
@@ -1880,6 +1895,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
     b.SetBackground(...rgb(backgroundColor))
     applyFog()
     applySky()
+    applyFlatReflection()
     applyWind(options.wind !== undefined)
     if (options.shine !== undefined && options.shine !== null) applyShine(options.shine)
 
@@ -2735,6 +2751,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         set reflections(v: Reflections) {
             reflectionsNow = checkReflections(v)
             applyReflections()
+            applyFlatReflection()
         },
         get shine() { return shineNow },
         set shine(v: ShinePictures | null) { applyShine(v) },

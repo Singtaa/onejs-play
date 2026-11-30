@@ -165,9 +165,43 @@ describe("scene.sky", () => {
         const s = scene({ sky: {}, reflections: "sky" })
         const sent = of("SetSkyReflect").length
         expect(() => { s.reflections = "world" as any }).toThrow(/"world" is not available yet/)
-        expect(() => { s.reflections = true as any }).toThrow(/takes "sky" or false/)
+        expect(() => { s.reflections = true as any }).toThrow(/takes "sky", "none" or false/)
         expect(s.reflections).toBe("sky")
         expect(of("SetSkyReflect")).toHaveLength(sent)
+    })
+
+    it("sends no flat reflection for a scene never asked for \"none\"", () => {
+        const s = scene({ sky: {}, reflections: "sky" })
+        s.reflections = false
+        expect(of("SetFlatReflection")).toHaveLength(0)
+    })
+
+    it("turns the flat reflection off for \"none\", with or without a sky, and back on when asked again", () => {
+        const s = scene({ reflections: "none" })
+        expect(of("SetFlatReflection")).toEqual([["SetFlatReflection", false]])
+        expect(s.reflections).toBe("none")
+        s.sky()
+        expect(of("SetSkyReflect")).toHaveLength(0)
+        s.reflections = "sky"
+        expect(last("SetFlatReflection")).toEqual([true])
+        expect(last("SetSkyReflect")).toEqual([true])
+        s.reflections = "none"
+        expect(last("SetFlatReflection")).toEqual([false])
+        expect(last("SetSkyReflect")).toEqual([false])
+        s.reflections = "none"
+        expect(of("SetFlatReflection")).toHaveLength(3)
+        s.reflections = false
+        expect(last("SetFlatReflection")).toEqual([true])
+    })
+
+    it("says once that an older OneJS has no \"none\", and still draws the scene", () => {
+        ;(globalThis as any).CS = { OneJS: { Models: { ModelBridge: bridge(["SetFlatReflection"]) } } }
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+        const s = scene({ sky: {}, reflections: "none" })
+        s.reflections = false
+        s.reflections = "none"
+        expect(of("SetSky")).toHaveLength(1)
+        expect(warn.mock.calls.filter((c) => String(c[0]).includes("\"none\" needs a newer OneJS"))).toHaveLength(1)
     })
 
     it("says once that an older OneJS has no reflections, and still draws the sky", () => {
