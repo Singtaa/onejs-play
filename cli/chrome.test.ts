@@ -3,7 +3,7 @@ import fs from "node:fs"
 import http from "node:http"
 import net from "node:net"
 import path from "node:path"
-import { Browser, CALL_MS, CAPTURE_MS, activePort, chromeArgs, chromeLog, cpuCost, cpuUsed, lowerDrawing } from "./chrome.mjs"
+import { Browser, CALL_MS, CAPTURE_MS, OWN_CHROME_WARNING, activePort, chromeArgs, chromeLog, cpuCost, cpuUsed, findChrome, lowerDrawing } from "./chrome.mjs"
 import os from "node:os"
 import { makeTemp, tempRoot } from "./temp.mjs"
 
@@ -287,5 +287,40 @@ describe("the report on Chrome's processes for a call that did not answer", () =
             b.page = { webSocketDebuggerUrl: `ws://127.0.0.1:${e.port}/devtools/page/X` }
             await expect(b.busy(100, 2000)).resolves.toMatch(/^chrome's processes could not be asked: the browser's http:\/\/127\.0\.0\.1:\d+\/json\/version answered with no socket \(.+\)$/)
         } finally { e.close() }
+    })
+})
+
+describe("the Chrome a run starts", () => {
+    const home = "/Users/someone"
+    const own = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    const pw = `${home}/Library/Caches/ms-playwright`
+    const testing = (n: number) => `${pw}/chromium-${n}/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`
+    const shell = `${pw}/chromium_headless_shell-1228/chrome-headless-shell-mac-arm64/chrome-headless-shell`
+    const dirs: Record<string, string[]> = { [pw]: ["chromium-1200", "chromium-1228", "chromium_headless_shell-1228", "ffmpeg-1011"] }
+    const pick = (have: string[], o: { headless?: boolean, platform?: string, env?: Record<string, string> } = {}) => {
+        const warned: string[] = []
+        const got = findChrome({ headless: o.headless ?? true, platform: o.platform ?? "darwin", env: o.env ?? {}, home, warn: (m: string) => warned.push(m), exists: (p: string) => have.includes(p), list: (d: string) => dirs[d] ?? [] })
+        return { got, warned }
+    }
+
+    it("headless on macOS, is a Chrome for Testing before the person's own Google Chrome, the newest", () => {
+        // The person's own app, run headless, is their "Google Chrome" to macOS while it runs: the Dock opens it, not theirs.
+        expect(pick([own, testing(1200), testing(1228), shell])).toEqual({ got: testing(1228), warned: [] })
+    })
+
+    it("headless on macOS, is chrome-headless-shell when there is no Chrome for Testing", () => {
+        expect(pick([own, shell])).toEqual({ got: shell, warned: [] })
+    })
+
+    it("headless on macOS, is the person's own Google Chrome only when nothing else is there, and says why", () => {
+        expect(pick([own])).toEqual({ got: own, warned: [OWN_CHROME_WARNING] })
+    })
+
+    it("headed, is the person's own Google Chrome as before, and says nothing", () => {
+        expect(pick([own, testing(1228)], { headless: false })).toEqual({ got: own, warned: [] })
+    })
+
+    it("is OJ_CHROME whatever is installed", () => {
+        expect(pick([own, testing(1228)], { env: { OJ_CHROME: "/x/chrome" } }).got).toBe("/x/chrome")
     })
 })

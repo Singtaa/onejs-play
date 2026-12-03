@@ -27,19 +27,70 @@ const CANDIDATES = {
     linux: ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"],
 }
 
-/** The browser binary: OJ_CHROME, then the usual places. */
-export function findChrome() {
-    const named = process.env.OJ_CHROME ?? process.env.PLAYTEST_CHROME
+/**
+ * Chromes that are nobody's own browser, for a headless run on macOS: Chrome
+ * for Testing (its own bundle id, com.google.chrome.for.testing), then
+ * chrome-headless-shell, each where Playwright and Puppeteer put them, newest
+ * first. A headless run of /Applications/Google Chrome.app is that app to
+ * macOS: while it runs, it is the person's "Google Chrome", and clicking
+ * Chrome in the Dock activates the windowless copy instead of starting theirs
+ * (a run left for 16 h kept a person's Chrome from opening at all).
+ */
+export function headlessCandidates(home = os.homedir(), list = listDir) {
+    const newest = (dir, prefix) => list(dir)
+        .filter((n) => n.startsWith(prefix))
+        .sort((a, b) => (Number(b.slice(prefix.length).replace(/\D.*$/, "")) || 0) - (Number(a.slice(prefix.length).replace(/\D.*$/, "")) || 0) || b.localeCompare(a))
+        .map((n) => path.join(dir, n))
+    const arches = ["arm64", "x64"]
+    const playwright = path.join(home, "Library", "Caches", "ms-playwright")
+    const puppeteer = path.join(home, ".cache", "puppeteer")
+    const testingApp = "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+    return [
+        path.join("/Applications", testingApp),
+        ...newest(playwright, "chromium-").flatMap((d) => arches.map((a) => path.join(d, `chrome-mac-${a}`, testingApp))),
+        ...newest(path.join(puppeteer, "chrome"), "mac").flatMap((d) => arches.map((a) => path.join(d, `chrome-mac-${a}`, testingApp))),
+        ...newest(playwright, "chromium_headless_shell-").flatMap((d) => arches.map((a) => path.join(d, `chrome-headless-shell-mac-${a}`, "chrome-headless-shell"))),
+        ...newest(path.join(puppeteer, "chrome-headless-shell"), "mac").flatMap((d) => arches.map((a) => path.join(d, `chrome-headless-shell-mac-${a}`, "chrome-headless-shell"))),
+    ]
+}
+
+function listDir(dir) {
+    try { return fs.readdirSync(dir) } catch { return [] }
+}
+
+/** What findChrome says when a headless run on macOS has only the person's own Chrome to use. */
+export const OWN_CHROME_WARNING = "a headless run is using your own Google Chrome: while it runs, macOS takes it for your Chrome, and Chrome in the Dock opens to nothing until it ends. Install Chrome for Testing (npx @puppeteer/browsers install chrome@stable, or npx playwright install chromium) or set OJ_CHROME."
+
+/**
+ * The browser binary: OJ_CHROME, then, for a headless run on macOS, a Chrome
+ * that is not the person's own (headlessCandidates), then the usual places,
+ * saying through `warn` when a headless run on macOS falls back to them.
+ */
+export function findChrome({ headless = true, warn = (m) => console.warn(`ojplay: ${m}`), platform = process.platform, env = process.env, exists = fs.existsSync, home = os.homedir(), list = listDir } = {}) {
+    const named = env.OJ_CHROME ?? env.PLAYTEST_CHROME
     if (named) return named
-    for (const candidate of CANDIDATES[process.platform] ?? CANDIDATES.linux) {
+    if (platform === "darwin" && headless) {
+        for (const candidate of headlessCandidates(home, list)) if (exists(candidate)) return candidate
+        const shell = which("chrome-headless-shell", platform)
+        if (shell) return shell
+    }
+    for (const candidate of CANDIDATES[platform] ?? CANDIDATES.linux) {
         if (path.isAbsolute(candidate)) {
-            if (fs.existsSync(candidate)) return candidate
+            if (exists(candidate)) {
+                if (platform === "darwin" && headless) warn(OWN_CHROME_WARNING)
+                return candidate
+            }
         } else {
-            const found = spawnSync(process.platform === "win32" ? "where" : "which", [candidate], { encoding: "utf8" })
-            if (found.status === 0) return found.stdout.trim().split(/\r?\n/)[0]
+            const found = which(candidate, platform)
+            if (found) return found
         }
     }
     throw new Error("No Chrome found. Install Google Chrome, or set OJ_CHROME to a Chromium-based browser binary.")
+}
+
+function which(name, platform) {
+    const found = spawnSync(platform === "win32" ? "where" : "which", [name], { encoding: "utf8" })
+    return found.status === 0 ? found.stdout.trim().split(/\r?\n/)[0] : null
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -183,7 +234,7 @@ export async function launch({ headless = true, gpu = false, window = [960, 540]
     if (typeof WebSocket !== "function") {
         throw new Error(`oj drives Chrome over Node's built-in WebSocket, which needs Node 22 or newer; this is Node ${process.versions.node}.`)
     }
-    const binary = findChrome()
+    const binary = findChrome({ headless })
     // The prefix names this run's browsers and nothing else. A harness that
     // sweeps orphans with `pkill -f <prefix>` gives its own, so the sweep
     // cannot reach another session's Chrome.
