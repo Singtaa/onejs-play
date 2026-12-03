@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { spawn, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import http from "node:http"
 import net from "node:net"
 import path from "node:path"
-import { Browser, CALL_MS, CAPTURE_MS, OWN_CHROME_WARNING, activePort, chromeArgs, chromeLog, cpuCost, cpuUsed, findChrome, lowerDrawing } from "./chrome.mjs"
+import { Browser, CALL_MS, CAPTURE_MS, OWNER_FILE, OWN_CHROME_WARNING, activePort, chromeArgs, chromeLog, cpuCost, cpuUsed, findChrome, lowerDrawing, markOwner, sweepOrphans } from "./chrome.mjs"
 import os from "node:os"
 import { makeTemp, tempRoot } from "./temp.mjs"
 
@@ -322,5 +323,80 @@ describe("the Chrome a run starts", () => {
 
     it("is OJ_CHROME whatever is installed", () => {
         expect(pick([own, testing(1228)], { env: { OJ_CHROME: "/x/chrome" } }).got).toBe("/x/chrome")
+    })
+})
+
+describe("a browser whose run ended without closing it", () => {
+    const made: string[] = []
+    const kids: number[] = []
+    afterEach(() => {
+        for (const pid of kids.splice(0)) { try { process.kill(pid, "SIGKILL") } catch { /* gone */ } }
+        for (const d of made.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+    })
+    const room = () => { const d = makeTemp("oj-sweep-test-"); made.push(d); return d }
+    const isAlive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
+    // A pid that was alive and is not now: a Node that has exited.
+    const gone = () => spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout
+    // A stand-in browser: a process in a group of its own whose command line names its profile.
+    const browserFor = (profile: string) => {
+        const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", profile], { stdio: "ignore", detached: process.platform !== "win32" })
+        kids.push(c.pid!)
+        return c.pid!
+    }
+    const profileIn = (root: string, owner: number, browser?: number) => {
+        const p = fs.mkdtempSync(path.join(root, "oj-chrome-"))
+        if (browser !== undefined) markOwner(p, browser, owner)
+        return p
+    }
+
+    it("is ended, and its profile removed, when its owner has gone", async () => {
+        const root = room()
+        const p = profileIn(root, 0)
+        const b = browserFor(p)
+        markOwner(p, b, Number(gone()))
+        const said: string[] = []
+        expect(sweepOrphans("oj-chrome-", { root, say: (m: string) => said.push(m) })).toEqual([p])
+        expect(fs.existsSync(p)).toBe(false)
+        if (process.platform !== "win32") {
+            for (let i = 0; i < 50 && isAlive(b); i++) await new Promise((r) => setTimeout(r, 20))
+            expect(isAlive(b)).toBe(false)
+        }
+        expect(said).toHaveLength(1)
+    })
+
+    it("is left alone while its owner lives, or with no owner file, or under another prefix", () => {
+        const root = room()
+        const live = profileIn(root, process.pid, 0)
+        const unmarked = profileIn(root, 0)
+        const other = fs.mkdtempSync(path.join(root, "other-"))
+        markOwner(other, 0, Number(gone()))
+        expect(sweepOrphans("oj-chrome-", { root })).toEqual([])
+        for (const d of [live, unmarked, other]) expect(fs.existsSync(d)).toBe(true)
+        expect(fs.existsSync(path.join(live, OWNER_FILE))).toBe(true)
+    })
+
+    it("is not ended when its pid now names a process that is not its browser", () => {
+        const root = room()
+        const p = profileIn(root, 0)
+        const stranger = browserFor("not-a-profile")
+        markOwner(p, stranger, Number(gone()))
+        expect(sweepOrphans("oj-chrome-", { root })).toEqual([p])
+        expect(isAlive(stranger)).toBe(true)
+    })
+
+    it("is ended when the Node that started it exits without closing it", async () => {
+        const root = room()
+        const p = fs.mkdtempSync(path.join(root, "oj-chrome-"))
+        const url = new URL("./chrome.mjs", import.meta.url).href
+        const script = `import { spawn } from "node:child_process"; import { endAtExit } from ${JSON.stringify(url)};
+            const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", detached: process.platform !== "win32" });
+            process.stdout.write(String(c.pid)); endAtExit(c, ${JSON.stringify(p)}); setTimeout(() => process.exit(0), 200)`
+        const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 10000 })
+        const b = Number(r.stdout)
+        kids.push(b)
+        expect(b).toBeGreaterThan(0)
+        for (let i = 0; i < 50 && isAlive(b); i++) await new Promise((r) => setTimeout(r, 20))
+        expect(isAlive(b)).toBe(false)
+        expect(fs.existsSync(p)).toBe(false)
     })
 })

@@ -10,7 +10,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { CLOSE_MS, Closing, Hung, alive, bounded, left, listed, memory, removeWithin } from "./closing.mjs"
-import { makeTemp } from "./temp.mjs"
+import { makeTemp, tempRoot } from "./temp.mjs"
 
 const CANDIDATES = {
     darwin: [
@@ -240,12 +240,15 @@ export async function launch({ headless = true, gpu = false, window = [960, 540]
     // The prefix names this run's browsers and nothing else. A harness that
     // sweeps orphans with `pkill -f <prefix>` gives its own, so the sweep
     // cannot reach another session's Chrome.
+    sweepOrphans(profilePrefix, { say })
     const profile = makeTemp(profilePrefix)
     const log = chromeLog(profile)
     const args = chromeArgs({ headless, window, profile, gpu, log })
     const began = Date.now()
     const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`
     const child = spawn(binary, args, { stdio: ["ignore", "ignore", "pipe"], detached: process.platform !== "win32" })
+    markOwner(profile, child.pid)
+    endAtExit(child, profile)
     let stderr = ""
     child.stderr.on("data", (d) => { stderr += d })
 
@@ -405,8 +408,89 @@ const CONTEXT_CALLS = new Set(["Browser.grantPermissions", "Browser.resetPermiss
  * and `timeoutMs` for CLOSE_MS.
  */
 export async function discard(child, profile, closing = new Closing(), { known = null, end = endProcess, killWith = null, timeoutMs = CLOSE_MS } = {}) {
+    atExit.delete(child)
     await closing.stepAsync("chrome", () => kill(child, profile, { known, end, killWith, timeoutMs }))
     await closing.stepAsync("profile", () => removeWithin(profile, timeoutMs))
+}
+
+/**
+ * A browser outlives the Node that started it unless something closes it: it
+ * leads its own process group on Mac and Linux (detached), so nothing the OS
+ * does to its parent reaches it. The commands close it on a finish and on
+ * SIGINT and SIGTERM. A Node that exits any other way (a crash, a
+ * process.exit, a library caller that never closes) ends what it still holds
+ * here, at its exit; one killed outright (SIGKILL, a harness's timeout) can
+ * run nothing, and the next launch's sweepOrphans ends what it left. On
+ * 2 Dec 2026 a browser left that way ran 16 hours on a Mac, and because it
+ * was started from /Applications/Google Chrome.app, macOS took it for the
+ * person's own Chrome: their Dock click went to a browser with no window, and
+ * their Chrome would not open until it was ended.
+ */
+const atExit = new Map()
+let exitHooked = false
+
+/** Ends `child`'s browser and removes its profile when this process exits, unless it is discarded first. */
+export function endAtExit(child, profile) {
+    if (!child?.pid) return
+    atExit.set(child, profile)
+    if (exitHooked) return
+    exitHooked = true
+    // An exit handler runs only synchronous code, and ending a process group is.
+    process.on("exit", () => {
+        for (const [c, p] of atExit) {
+            endGroup(c.pid)
+            try { fs.rmSync(p, { recursive: true, force: true }) } catch { /* swept by the next launch */ }
+        }
+        atExit.clear()
+    })
+}
+
+/** Ends a browser and everything in its process group; on Windows, the browser itself. */
+function endGroup(pid) {
+    try { process.kill(process.platform === "win32" ? pid : -pid, "SIGKILL") } catch { /* already gone */ }
+}
+
+/** The file in a profile that names who started its browser. Chrome ignores files it does not know in a profile. */
+export const OWNER_FILE = "oj-owner.json"
+
+/** Writes which process started the browser of `profile`, and the browser's own pid, for sweepOrphans. */
+export function markOwner(profile, browser, owner = process.pid) {
+    try { fs.writeFileSync(path.join(profile, OWNER_FILE), JSON.stringify({ owner, browser })) } catch { /* no sweep for this one, as before */ }
+}
+
+/** The command line of a running process, or null (Mac and Linux; null on Windows). */
+function commandOf(pid) {
+    if (process.platform === "win32") return null
+    const r = bounded("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" }, 2000)
+    return r.status === 0 ? r.stdout.trim() : null
+}
+
+/**
+ * Ends the browsers whose starter has gone and removes their profiles: the
+ * temp folders named `prefix` whose OWNER_FILE names a process that is no
+ * longer alive. A folder with no owner file, or whose owner lives, is another
+ * run's, possibly another session's, and is left alone. A browser is ended
+ * only when its pid is alive and its command line names its own profile, so
+ * a pid the OS has given to something else is never touched; on Windows the
+ * command line is not read, and only the folder is removed (it stays while a
+ * browser holds it). Returns the folders removed.
+ */
+export function sweepOrphans(prefix, { root = tempRoot(), say = () => {}, command = commandOf } = {}) {
+    const swept = []
+    let names = []
+    try { names = fs.readdirSync(root).filter((n) => n.startsWith(prefix)) } catch { return swept }
+    for (const name of names) {
+        const profile = path.join(root, name)
+        let mark
+        try { mark = JSON.parse(fs.readFileSync(path.join(profile, OWNER_FILE), "utf8")) } catch { continue }
+        if (!Number.isInteger(mark?.owner) || alive(mark.owner)) continue
+        if (Number.isInteger(mark.browser) && alive(mark.browser) && command(mark.browser)?.includes(profile)) endGroup(mark.browser)
+        // A browser just ended may still be letting go of its files.
+        try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }) } catch { continue }
+        if (!fs.existsSync(profile)) swept.push(profile)
+    }
+    if (swept.length > 0) say(`swept ${swept.length} browser profile(s) left by runs that ended without closing them`)
+    return swept
 }
 
 /** Ends one process, ignoring one that has already gone. */
