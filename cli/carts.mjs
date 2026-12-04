@@ -101,7 +101,7 @@ export async function download(root, address, pin, final = dirOf(root, cartKey(a
 }
 
 /**
- * A used cart as these commands name it: `@singtaa/lightning 1.2.0`, or for
+ * A used cart as these commands name it: `@learn/sparkle 1.2.0`, or for
  * a # pin the day its build was made, `@koma/rain (1 Oct)`, which is what the
  * editor shows too. Twelve hex digits say nothing to a person.
  */
@@ -203,7 +203,7 @@ function prune(root, manifest) {
 
 /**
  * Points the local tsconfig at the fetched carts, so `ojplay typecheck` and an
- * editor resolve `@singtaa/lightning` to the source the build compiles. Only
+ * editor resolve `@learn/sparkle` to the source the build compiles. Only
  * the tsconfig `ojplay init` wrote (it maps "oj"); a cart's own is left alone.
  * The cart's own uses win where two versions of one cart are in the tree.
  */
@@ -287,7 +287,7 @@ export async function add(root, address, options = {}) {
     // piece, through oj.json the way a cart uses one.
     const unity = place === "unity" ? unityPlace(root) : unityProjectOf(root) !== null && path.basename(root) === "~" ? "app" : null
     if (unity === "root" && address !== undefined && ADDRESS.test(address)) return addWhole(root, address, options)
-    if (unity === "root" && address !== undefined) throw new Error(`"${address}" is not a cart's address. One looks like @singtaa/lightning: @, the handle, a slash, the name.`)
+    if (unity === "root" && address !== undefined) throw new Error(`"${address}" is not a cart's address. One looks like @learn/sparkle: @, the handle, a slash, the name.`)
     if (unity !== null && unity !== "app") throw new Error(unityRefusal(unity))
     if (unity === "app") {
         if (!fs.existsSync(path.join(root, "esbuild.config.mjs"))) throw new Error(`This ~ has no esbuild.config.mjs, so it is not a OneJS app yet. Initialize it from its JSRunner in Unity first, then run this again.`)
@@ -302,7 +302,7 @@ export async function add(root, address, options = {}) {
         return [said, `Next: ${COMMAND} run`]
     }
     if (!ADDRESS.test(address)) {
-        throw new Error(`"${address}" is not a cart's address. One looks like @singtaa/lightning: @, the handle, a slash, the name.`)
+        throw new Error(`"${address}" is not a cart's address. One looks like @learn/sparkle: @, the handle, a slash, the name.`)
     }
     if (place === "other") {
         throw new Error(`This folder has ${fs.existsSync(path.join(root, "oj.json")) ? "an oj.json with no entry" : "an index.tsx but no oj.json"}, so it is not a cart. Start one in an empty folder: mkdir my-cart && cd my-cart && ${COMMAND} add ${address}`)
@@ -395,7 +395,7 @@ function starterFor(root, key) {
 /**
  * `ojplay update [@handle/name] [--major]`: each version to the newest in its
  * major (all majors with --major), each commit pin to the cart's running
- * build. Prints what moved, as `@singtaa/lightning 1.2.0 → 1.3.0`, and a
+ * build. Prints what moved, as `@learn/sparkle 1.2.0 → 1.3.0`, and a
  * commit pin as days, `@koma/rain updated (30 Sep → 1 Oct)`.
  */
 export async function update(root, only, { major = false, ...options } = {}) {

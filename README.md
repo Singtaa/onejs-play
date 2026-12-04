@@ -920,10 +920,10 @@ builds it and the editor's tree should be the cart and nothing else; what a
 terminal needs is written by `init` and gitignored like `node_modules`:
 
 ```bash
-ojplay add @singtaa/lightning   # use another cart: oj.json gets its newest version, .oj/carts its source and art
+ojplay add @learn/sparkle   # use another cart: oj.json gets its newest version, .oj/carts its source and art
                              #   (in an empty folder, starts a cart that uses it; no account needed)
 ojplay update          # the carts this one uses, to their newest in the same major (--major: newest of all)
-ojplay remove @singtaa/lightning   # stop using it; names the files that still import it
+ojplay remove @learn/sparkle   # stop using it; names the files that still import it
 ojplay init            # package.json, tsconfig.json, env.d.ts, ignore rules (.git/info/exclude in a clone); then npm install
 ojplay init --unity    # in Assets/<Name>/~ of a Unity project: a JSRunner project and prefab, installed and built
 ojplay build           # bundle the cart the way the site does; errors as file:line:col

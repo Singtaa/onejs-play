@@ -223,7 +223,7 @@ describe("ojplay add, in a folder with nothing in it", () => {
 
     it("refuses what is not an address, saying what one looks like", async () => {
         const root = folder("empty")
-        await expect(add(root, "lightning")).rejects.toThrow(`"lightning" is not a cart's address. One looks like @singtaa/lightning: @, the handle, a slash, the name.`)
+        await expect(add(root, "lightning")).rejects.toThrow(`"lightning" is not a cart's address. One looks like @learn/sparkle: @, the handle, a slash, the name.`)
         expect(asked).toEqual([])
     })
 })
