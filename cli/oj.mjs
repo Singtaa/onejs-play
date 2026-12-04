@@ -19,6 +19,7 @@
  *   ojplay new <name>       start a cart on this machine: the starter in a new git repository
  *   ojplay clone <address>  clone a cart so that git pull and push work in it with OJ_TOKEN or a login
  *   ojplay fork <cart> [name]  copy somebody's cart to this account, history and credit kept, and clone it
+ *   ojplay settings [cart]  make one of this account's carts more private (--private, --unlisted, --source-private)
  *   ojplay login            print a link; once the person presses Allow, this machine can push
  *   ojplay logout           forget that login, here and on the site
  *   ojplay runtime          fetch the container the site serves into the local cache
@@ -32,6 +33,7 @@ import { cloneSource, currentBranch, describeBranchPush, describePush, describeS
 import { cloneCart, login, logout } from "./login.mjs"
 import { firstPush, newCart } from "./new.mjs"
 import { forkCart } from "./fork.mjs"
+import { cartSettings } from "./settings.mjs"
 import { ensureRuntime, runtimeDir } from "./local.mjs"
 import { start, stop, watch, runScript, loadScript } from "./run.mjs"
 import { keepRecorded, sendSets } from "./pipelines.mjs"
@@ -108,7 +110,7 @@ const HELP = `usage: ${COMMAND} <command> [options]
                           on the site, after a login if there is none, and its first cart,
                           on main: Public, or Unlisted with --unlisted. --private makes the
                           repo private and that cart Private. Both choose only on that
-                          first push
+                          first push; settings makes a cart more private later
   new <name>            start a cart in ./<name>: the starter, a git repository and init's
                           tooling, on this machine only, with no account or network
   clone <cart> [dir]    clone @handle/name, a sid or a clone URL; git pull and push then
@@ -118,6 +120,12 @@ const HELP = `usage: ${COMMAND} <command> [options]
                           the source's and its page credits the source, which copying the
                           files does not. Public as the source is, unless --private makes
                           the copy and its source Private from the start. Needs a login
+  settings [cart]       make one of this account's carts more private: --private makes it
+                          Private and its source private, --unlisted keeps it off the lists,
+                          --source-private closes only its source. [cart] is @handle/name, a
+                          sid or a URL (default: this folder's cart); with no flag it says how
+                          the cart stands. Never more public: its owner does that in its
+                          Settings on the site. Needs a login
 
   A file of an image, sound, font or model type that is 1 MB or more leaves git: init and clone
   make ${BIN} this clone's git filter and pre-push hook, so git add commits a pointer, git push
@@ -140,7 +148,7 @@ ${BIN} ${OWN_VERSION}
 /** What git runs, set up by init (cli/store.mjs); never typed. */
 const GIT_RUNS = ["filter-process", "pre-push"]
 
-const COMMANDS = ["init", "add", "update", "remove", "build", "typecheck", "run", "test", "bake", "list", "status", "push", "new", "clone", "fork", "login", "logout", "runtime", "help", ...GIT_RUNS]
+const COMMANDS = ["init", "add", "update", "remove", "build", "typecheck", "run", "test", "bake", "list", "status", "push", "new", "clone", "fork", "settings", "login", "logout", "runtime", "help", ...GIT_RUNS]
 
 const say = (line) => console.error(`[${BIN}] ${line}`)
 
@@ -173,6 +181,9 @@ async function main() {
     if (command !== undefined && !COMMANDS.includes(command)) {
         throw new Error(`unknown command ${command}${meant(command, COMMANDS, "")}. ${COMMAND} help lists them.`)
     }
+    const opening = flags.public === true ? "--public" : flags["source-public"] === true ? "--source-public" : null
+    if (opening !== null && command !== "settings") throw new Error(`${opening} is not a flag of ${command ?? COMMAND}`)
+    if (flags["source-private"] === true && command !== "settings") throw new Error(`--source-private is a flag of ${COMMAND} settings, not of ${command ?? COMMAND}`)
     if (flags.site) process.env.OJ_SITE = String(flags.site)
     const root = path.resolve(flags.root ? String(flags.root) : ".")
     const size = flags.window ? String(flags.window).split(",").map(Number) : undefined
@@ -435,6 +446,15 @@ async function main() {
             return newCart(root, args.join(" ").trim(), { say })
         case "fork":
             return forkCart(root, args[0], args.slice(1).join(" ").trim(), { say, private: flags.private === true })
+        case "settings":
+            return cartSettings(root, args.join(" ").trim(), {
+                say,
+                sid: flags.sid ? String(flags.sid) : null,
+                private: flags.private === true,
+                unlisted: flags.unlisted === true,
+                sourcePrivate: flags["source-private"] === true,
+                opening,
+            })
         case "clone": {
             const { url, dir } = cloneSource(args[0], args[1])
             const bearer = tokenOf(root)

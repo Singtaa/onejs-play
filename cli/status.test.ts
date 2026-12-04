@@ -192,7 +192,7 @@ describe("ojplay push on a branch, read aloud", () => {
 describe("a later push asked for --private or --unlisted", () => {
     const sid = "aaaaaaaaaaaa"
     it("refuses --unlisted when the first cart is Public, and --private when the repo is public", () => {
-        expect(firstPushOnly(repo("a", "a"), sid, { unlisted: true })).toBe(`${address} is Public, and --unlisted only chooses for a repo's first push. Nothing was pushed: make it Unlisted in its Settings first`)
+        expect(firstPushOnly(repo("a", "a"), sid, { unlisted: true })).toBe(`${address} is Public, and --unlisted only chooses for a repo's first push. Nothing was pushed: make it Unlisted first with ${COMMAND} settings --unlisted, then push`)
         expect(firstPushOnly(repo("a", "a"), sid, { private: true })).toMatch(/is a public repo, and --private only chooses/)
     })
 

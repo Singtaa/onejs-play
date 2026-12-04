@@ -208,11 +208,11 @@ export function tipOf(root, { timeoutMs } = {}) {
  */
 export function firstPushOnly(s, sid, { private: hidden = false, unlisted = false } = {}) {
     if (hidden && s.repoPublic) {
-        return `${s.url} is a public repo, and --private only chooses for a repo's first push. Nothing was pushed: make its source private in a cart's Settings first`
+        return `${s.url} is a public repo, and --private only chooses for a repo's first push. Nothing was pushed: make it private first with ${COMMAND} settings --private, then push`
     }
     const cart = (s.carts ?? []).find((c) => c.cart === sid)
     if (unlisted && cart?.visibility === "public") {
-        return `${s.url} is Public, and --unlisted only chooses for a repo's first push. Nothing was pushed: make it Unlisted in its Settings first`
+        return `${s.url} is Public, and --unlisted only chooses for a repo's first push. Nothing was pushed: make it Unlisted first with ${COMMAND} settings --unlisted, then push`
     }
     return null
 }
