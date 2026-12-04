@@ -18,6 +18,7 @@
  *                           the first push of a cart made here makes it on the site
  *   ojplay new <name>       start a cart on this machine: the starter in a new git repository
  *   ojplay clone <address>  clone a cart so that git pull and push work in it with OJ_TOKEN or a login
+ *   ojplay fork <cart> [name]  copy somebody's cart to this account, history and credit kept, and clone it
  *   ojplay login            print a link; once the person presses Allow, this machine can push
  *   ojplay logout           forget that login, here and on the site
  *   ojplay runtime          fetch the container the site serves into the local cache
@@ -30,6 +31,7 @@ import { build, typecheck } from "./game.mjs"
 import { cloneSource, currentBranch, describeBranchPush, describePush, describeStatus, firstPushOnly, following, git, mine, sidOf, siteOrigin, status, tipOf, token, tokenOf, uncommitted, version } from "./site.mjs"
 import { cloneCart, login, logout } from "./login.mjs"
 import { firstPush, newCart } from "./new.mjs"
+import { forkCart } from "./fork.mjs"
 import { ensureRuntime, runtimeDir } from "./local.mjs"
 import { start, stop, watch, runScript, loadScript } from "./run.mjs"
 import { keepRecorded, sendSets } from "./pipelines.mjs"
@@ -111,6 +113,10 @@ const HELP = `usage: ${COMMAND} <command> [options]
                           tooling, on this machine only, with no account or network
   clone <cart> [dir]    clone @handle/name, a sid or a clone URL; git pull and push then
                           work in it with OJ_TOKEN set or after login, and no token is stored
+  fork <cart> [name]    copy @handle/name or a sid to your account, as [name] or under its own
+                          name, and clone the copy into ./<its name>: its history starts from
+                          the source's and its page credits the source, which copying the
+                          files does not. Needs a login
 
   A file of an image, sound, font or model type that is 1 MB or more leaves git: init and clone
   make ${BIN} this clone's git filter and pre-push hook, so git add commits a pointer, git push
@@ -133,7 +139,7 @@ ${BIN} ${OWN_VERSION}
 /** What git runs, set up by init (cli/store.mjs); never typed. */
 const GIT_RUNS = ["filter-process", "pre-push"]
 
-const COMMANDS = ["init", "add", "update", "remove", "build", "typecheck", "run", "test", "bake", "list", "status", "push", "new", "clone", "login", "logout", "runtime", "help", ...GIT_RUNS]
+const COMMANDS = ["init", "add", "update", "remove", "build", "typecheck", "run", "test", "bake", "list", "status", "push", "new", "clone", "fork", "login", "logout", "runtime", "help", ...GIT_RUNS]
 
 const say = (line) => console.error(`[${BIN}] ${line}`)
 
@@ -426,6 +432,8 @@ async function main() {
         }
         case "new":
             return newCart(root, args.join(" ").trim(), { say })
+        case "fork":
+            return forkCart(root, args[0], args.slice(1).join(" ").trim(), { say })
         case "clone": {
             const { url, dir } = cloneSource(args[0], args[1])
             const bearer = tokenOf(root)
