@@ -140,7 +140,7 @@ describe("ojplay settings", () => {
         expect(await settings("@me/notes", { private: true })).toEqual({ code: 0, said: [`${site}/@me/notes is Private, its source private already; nothing was changed`] })
         const { code, said } = await settings("@me/pop")
         expect(code).toBe(0)
-        expect(said).toEqual([`${site}/@me/pop is Public, its source public. --private makes it and its source private, --unlisted keeps it off the lists, --source-private closes only its source. Making it more public is its owner's: ${site}/c/${POP}/settings`])
+        expect(said).toEqual([`${site}/@me/pop is Public, its source public. --private: only you can play it or see its code. --unlisted: anyone with the link can play it, and it is off the lists. --source-private: only you see its code. Making it more public is its owner's: ${site}/c/${POP}/settings`])
         expect(posts()).toEqual([])
     })
 

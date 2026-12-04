@@ -89,7 +89,7 @@ export async function cartSettings(root, what, { say, sid = null, private: hidde
     }
     const settingsUrl = `${siteOrigin()}/c/${cart.cart}/settings`
     if (!hidden && !unlisted && !sourcePrivate && opening === null) {
-        say(`${describe(cart)}. --private makes it and its source private, --unlisted keeps it off the lists, --source-private closes only its source. Making it more public is its owner's: ${settingsUrl}`)
+        say(`${describe(cart)}. --private: only you can play it or see its code. --unlisted: anyone with the link can play it, and it is off the lists. --source-private: only you see its code. Making it more public is its owner's: ${settingsUrl}`)
         return 0
     }
     const ask = settingsAsk(cart, { private: hidden, unlisted, sourcePrivate, opening }, settingsUrl)

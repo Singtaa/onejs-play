@@ -108,9 +108,10 @@ const HELP = `usage: ${COMMAND} <command> [options]
                           build, or if nothing was pushed because the changes are not
                           committed. The first push of a cart made with new makes its repo
                           on the site, after a login if there is none, and its first cart,
-                          on main: Public, or Unlisted with --unlisted. --private makes the
-                          repo private and that cart Private. Both choose only on that
-                          first push; settings makes a cart more private later
+                          on main: Public, or Unlisted with --unlisted. --private: only you
+                          can play it or see its code (a private repo, its cart Private).
+                          Both choose only on that first push; settings makes a cart more
+                          private later
   new <name>            start a cart in ./<name>: the starter, a git repository and init's
                           tooling, on this machine only, with no account or network
   clone <cart> [dir]    clone @handle/name, a sid or a clone URL; git pull and push then
@@ -118,14 +119,16 @@ const HELP = `usage: ${COMMAND} <command> [options]
   fork <cart> [name]    copy @handle/name or a sid to your account, as [name] or under its own
                           name, and clone the copy into ./<its name>: its history starts from
                           the source's and its page credits the source, which copying the
-                          files does not. Public as the source is, unless --private makes
-                          the copy and its source Private from the start. Needs a login
-  settings [cart]       make one of this account's carts more private: --private makes it
-                          Private and its source private, --unlisted keeps it off the lists,
-                          --source-private closes only its source. [cart] is @handle/name, a
-                          sid or a URL (default: this folder's cart); with no flag it says how
-                          the cart stands. Never more public: its owner does that in its
-                          Settings on the site. Needs a login
+                          files does not. Public as the source is, unless --private: only
+                          you can play the copy or see its code, from the start. Needs a login
+  settings [cart]       make one of this account's carts more private. --private: only you
+                          can play it or see its code (Private, its source private).
+                          --unlisted: anyone with the link can play it, and it is off the
+                          lists. --source-private: only you see its code, and who can play
+                          it stays as it is. [cart] is @handle/name, a sid or a URL (default:
+                          this folder's cart); with no flag it says how the cart stands.
+                          Never more public: its owner does that in its Settings on the
+                          site. Needs a login
 
   A file of an image, sound, font or model type that is 1 MB or more leaves git: init and clone
   make ${BIN} this clone's git filter and pre-push hook, so git add commits a pointer, git push
