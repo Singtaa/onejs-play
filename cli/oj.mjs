@@ -116,7 +116,8 @@ const HELP = `usage: ${COMMAND} <command> [options]
   fork <cart> [name]    copy @handle/name or a sid to your account, as [name] or under its own
                           name, and clone the copy into ./<its name>: its history starts from
                           the source's and its page credits the source, which copying the
-                          files does not. Needs a login
+                          files does not. Public as the source is, unless --private makes
+                          the copy and its source Private from the start. Needs a login
 
   A file of an image, sound, font or model type that is 1 MB or more leaves git: init and clone
   make ${BIN} this clone's git filter and pre-push hook, so git add commits a pointer, git push
@@ -433,7 +434,7 @@ async function main() {
         case "new":
             return newCart(root, args.join(" ").trim(), { say })
         case "fork":
-            return forkCart(root, args[0], args.slice(1).join(" ").trim(), { say })
+            return forkCart(root, args[0], args.slice(1).join(" ").trim(), { say, private: flags.private === true })
         case "clone": {
             const { url, dir } = cloneSource(args[0], args[1])
             const bearer = tokenOf(root)

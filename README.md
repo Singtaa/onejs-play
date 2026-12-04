@@ -940,7 +940,7 @@ ojplay push            # push the branch you are on: every cart following it mov
 ojplay push --unlisted # a cart's first push: its first cart Unlisted rather than Public
 ojplay new "Name"      # start a cart here: the starter in a new git repo, no account; its first push makes it on the site
 ojplay clone @h/name   # clone a cart; git pull and push in it work with OJ_TOKEN or the login
-ojplay fork @h/name ["New Name"]  # copy someone's cart to your account (history kept, source credited) and clone it
+ojplay fork @h/name ["New Name"]  # copy someone's cart to your account (history kept, source credited) and clone it; --private keeps the copy Private
 ojplay runtime         # fetch the container into ~/.onejs-play (--runtime <version>)
 ```
 

@@ -93,6 +93,12 @@ describe("ojplay fork", () => {
         expect(said.at(-1)).toBe(`cloned into ${into}; change it, commit, and ${COMMAND} push puts it live at ${site}/@me/mine`)
     })
 
+    it("asks for a Private copy with --private, and only then", async () => {
+        const said: string[] = []
+        expect(await forkCart(dir, "@owner/pop", "Hidden", { say: (l: string) => said.push(l), private: true })).toBe(0)
+        expect(asked[0]!.body).toEqual({ name: "Hidden", private: true })
+    })
+
     it("says in plain words when the name is taken, and the command that uses the next free one", async () => {
         const { code, said } = await fork(SID)
         expect(code).toBe(1)

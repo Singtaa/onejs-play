@@ -27,10 +27,11 @@ export function forkRoute(what) {
 
 /**
  * Forks `what` as `name` (the source's own name when absent) and clones the
- * copy into ./<its address name> under `root`. Answers the exit code; every
+ * copy into ./<its address name> under `root`. `private` makes the copy and
+ * its source Private from the start, as `push --private` does a first push. Answers the exit code; every
  * line it has to say goes through `say`, plain enough for an agent to act on.
  */
-export async function forkCart(root, what, name, { say }) {
+export async function forkCart(root, what, name, { say, private: hidden = false }) {
     const route = forkRoute(what)
     if (route === null) {
         say(`${COMMAND} fork takes a cart's @handle/name, its sid or its URL, not "${String(what ?? "").trim()}"`)
@@ -44,7 +45,7 @@ export async function forkCart(root, what, name, { say }) {
     const response = await fetch(route, {
         method: "POST",
         headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-        body: JSON.stringify(name ? { name } : {}),
+        body: JSON.stringify({ ...(name ? { name } : {}), ...(hidden ? { private: true } : {}) }),
     })
     const text = await response.text()
     let body
