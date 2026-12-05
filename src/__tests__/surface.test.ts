@@ -53,6 +53,17 @@ describe("container surface", () => {
         expect(leaked).toEqual([])
     })
 
+    it("lists the build's files without loading them: assetNames and assetShipped", () => {
+        expect(typeof oj.assetNames).toBe("function")
+        expect(typeof oj.assetShipped).toBe("function")
+        oj.setAssetMap(null, { names: ["models/a/a.glb", "models/a/ref.png"] })
+        expect(oj.assetNames()).toEqual(["models/a/a.glb", "models/a/ref.png"])
+        expect(oj.assetShipped("models/a/a.glb")).toBe(true)
+        expect(oj.assetShipped("models/b/b.glb")).toBe(false)
+        oj.setAssetMap(null)
+        expect(oj.assetShipped("models/a/a.glb")).toBe(null)
+    })
+
     it("shadows Vector2 with a constructible class, not a CS type alias", () => {
         expect(typeof oj.Vector2).toBe("function")
         const v = new oj.Vector2(3, 4)

@@ -28,7 +28,7 @@ project? If not, it is cut, or it degrades to a documented no-op after eject.
 | `stick.tsx` | `useStick`, `usePad`, `<Stick>`, `<Pad>`: thumb controls for phones, read off `input.touches` |
 | `camera.ts` | `useOrbit` and `useFollowCamera`: a drag read off `input` inside a bound View at `degreesPerPixel` (0.3), written to the scene's camera in the late phase, once a change. The follow camera's `turnWith` turns it as its target turns, `behind: "moving"` settles it only while the target walks, and both hooks' `yaw`, `pitch` and `distance` are writable. From 1.6 the follow camera has WoW's feel by default: a drag dead zone, an eased wheel notch, `clearance` swept the whole way back from what it looks at (a slope it is easing in from may be grazed for a moment, never passed through), a `ground` height function for streamed worlds, the ground on its own timing and a zoom debt (the file's header has the numbers) |
 | `stage.ts` | The stage (the window, in logical pixels) and Unity screen space into it |
-| `asset.ts` | `assetUrl`, `assetInfo`, `setAssetMap`, `loadTexture`, `useTexture`, `loadFont`, `useFont`, `useFlipbook`, `loadSheet`: a game's own files |
+| `asset.ts` | `assetUrl`, `assetInfo`, `assetShipped`, `assetNames`, `setAssetMap`, `loadTexture`, `useTexture`, `loadFont`, `useFont`, `useFlipbook`, `loadSheet`: a game's own files |
 | `preload.ts` | `preload`: a game's files loaded ahead of first use, with progress in bytes; `unload`: the pictures, models and fonts it no longer needs, freed |
 | `audio.ts` | onejs-unity's `audio`, with `load` taking a bare file name, and `useSound` |
 | `scores.ts` | `scores` and `useLeaderboard` |
@@ -290,6 +290,12 @@ before the first byte.
 ```tsx
 await preload(["models/ship.glb", "music/"], (got, total) => setBar(got / total))
 ```
+
+`assetNames()` is that list, every file the build ships, and
+`assetShipped(name)` says whether one name is on it (null when the build
+listed nothing, a Unity project, and only asking can tell). Both answer
+without loading anything, so a game can choose before it asks: draw a
+stand-in for a file a build may leave out, instead of a request that 404s.
 
 **Fonts.** `loadFont(name)` resolves to a font from one of the cart's
 `.ttf` or `.otf` files, and `useFont(name)` returns it, or null while it
