@@ -133,7 +133,7 @@ export type { Rng, Random, Noise, NoiseOptions } from "./random"
 
 // a game's own files
 
-export { assetUrl, assetInfo, setAssetMap, loadTexture, useTexture, loadFont, useFont, useFlipbook, loadSheet } from "./asset"
+export { assetUrl, assetInfo, assetShipped, assetNames, setAssetMap, loadTexture, useTexture, loadFont, useFont, useFlipbook, loadSheet } from "./asset"
 export { preload, unload } from "./preload"
 /**
  * Highlighted code, for any game that wants to show its own source.
