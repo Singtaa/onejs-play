@@ -568,6 +568,8 @@ export interface SpawnOptions {
     tint?: ColorInput
     /** A colour added to it after its light: see `actor.flash`. Black by default, which changes nothing. */
     flash?: ColorInput
+    /** Linear gain on the lit colour: see `actor.brightness`. 1 by default. */
+    brightness?: number
     /** How much of its model's shine it has: see `actor.shine`. 1 by default. */
     shine?: number
     /** Its own light, in place of the scene's ambient and baked light: see `actor.light`. */
@@ -659,6 +661,12 @@ export interface Actor {
      *     setTimeout(() => { enemy.flash = "#000000" }, 80)
      */
     flash: ColorInput
+    /**
+     * A linear multiplier on the actor's lit colour before fog. 1 is the
+     * default, 1.3 brightens, and 0 leaves only flash and fog. The flash
+     * stays additive. Requires a host with actor brightness.
+     */
+    brightness: number
     /**
      * How much of its model's shine it has, from 0 to 1: 1, the default, is
      * all of it, and 0 none, so a rusted blade among bright ones shines less.
@@ -1995,6 +2003,17 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
             if (problem !== "") throw new Error(`[oj] actor.flash: ${problem}`)
             flash = next
         }
+        let brightness = 1
+        const setBrightness = (next: number) => {
+            if (typeof next !== "number" || next < 0 || !Number.isFinite(Math.fround(next))) {
+                throw new Error(`[oj] actor.brightness is ${next}, and must be finite and non-negative in 32-bit float range`)
+            }
+            const problem = bridgeCall(b, "SetActorBrightness", () => String(b.SetActorBrightness(id, next) ?? ""), () => {
+                throw new Error("[oj] actor.brightness needs a newer OneJS: this host's ModelBridge has no actor brightness.")
+            })
+            if (problem !== "") throw new Error(`[oj] actor.brightness: ${problem}`)
+            brightness = next
+        }
         let shine = 1
         const setShine = (next: number) => {
             if (typeof next !== "number" || !(next >= 0 && next <= 1)) throw new Error(`[oj] actor.shine is ${next}, and runs from 0 to 1`)
@@ -2094,6 +2113,8 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
             set tint(c: ColorInput) { setTint(c) },
             get flash() { return flash },
             set flash(c: ColorInput) { setFlash(c) },
+            get brightness() { return brightness },
+            set brightness(gain: number) { setBrightness(gain) },
             get shine() { return shine },
             set shine(v: number) { setShine(v) },
             get light() { return light },
@@ -2143,6 +2164,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         try {
             if (o.tint !== undefined) setTint(o.tint)
             if (o.flash !== undefined) setFlash(o.flash)
+            if (o.brightness !== undefined) setBrightness(o.brightness)
             if (o.shine !== undefined) setShine(o.shine)
             if (o.light !== undefined && o.light !== null) setLight(o.light)
             if (o.colors !== undefined) setColors(o.colors)

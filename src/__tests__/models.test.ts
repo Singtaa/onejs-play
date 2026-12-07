@@ -747,6 +747,43 @@ describe("an actor's colours", () => {
         expect(() => { boo.flash = "#ffffff" }).toThrow(/flash needs a newer OneJS/)
     })
 
+    it("sets brightness at spawn and after, with an idle gain of 1", () => {
+        const { scene } = createScene()
+        const plain = scene.spawn(MODEL)
+        expect(plain.brightness).toBe(1)
+        expect(of("SetActorBrightness")).toHaveLength(0)
+        const bright = scene.spawn(MODEL, { brightness: 1.3 })
+        expect(last("SetActorBrightness")).toEqual(["SetActorBrightness", bright.id, 1.3])
+        expect(bright.brightness).toBe(1.3)
+        bright.brightness = 1.6
+        expect(last("SetActorBrightness")).toEqual(["SetActorBrightness", bright.id, 1.6])
+        expect(bright.brightness).toBe(1.6)
+        bright.brightness = 1
+        expect(last("SetActorBrightness")).toEqual(["SetActorBrightness", bright.id, 1])
+        expect(of("SetTint")).toHaveLength(0)
+        expect(of("SetFlash")).toHaveLength(0)
+    })
+
+    it("rejects invalid gains before calling the host", () => {
+        const actor = createScene().scene.spawn(MODEL)
+        for (const gain of [-1, NaN, Infinity, Number.MAX_VALUE]) {
+            expect(() => { actor.brightness = gain }).toThrow(/finite and non-negative/)
+        }
+        expect(actor.brightness).toBe(1)
+        expect(of("SetActorBrightness")).toHaveLength(0)
+    })
+
+    it.each(["proxy", "undefined"])("requires a host with brightness when the missing method reads as %s", (host) => {
+        const absent = host === "proxy" ? missing : readsUndefined
+        absent.add("SetActorBrightness")
+        const { scene } = createScene()
+        expect(() => scene.spawn(MODEL, { brightness: 1.3 })).toThrow(/brightness needs a newer OneJS/)
+        expect(of("Destroy")).toHaveLength(1)
+        const actor = scene.spawn(MODEL)
+        expect(() => { actor.brightness = 1.6 }).toThrow(/brightness needs a newer OneJS/)
+        expect(actor.brightness).toBe(1)
+    })
+
     it("lights an actor of its own, at spawn and after, as sRGB along the way it shines, and gives it back to the scene with null", () => {
         const { scene } = createScene()
         const boo = scene.spawn(MODEL, { light: { ambient: "#808080", color: "#ffffff", direction: [0, -1, 0] } })
