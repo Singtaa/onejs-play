@@ -497,6 +497,10 @@ Three things that are not obvious from the code:
   sRGB, sent only when given; the bridge keeps it in the actor's colour row
   with its tint. The camera sends `SetCamera` while its roll is 0, so an older
   host never sees the roll, and `SetCameraRolled` with it otherwise.
+- **`actor.brightness`** is a linear gain on lit RGB before fog, with 1 as
+  the default. Assign it or pass it to `scene.spawn`. An explicit gain calls
+  `SetActorBrightness(id, gain)`; the host keeps it on the actor's colour row
+  so differently lit copies still batch. Flash keeps its additive contribution.
 - **Shine is two scene globals and a strength.** `scene.shine` is
   `SetShinePictures(add, multiply)`, null for a picture not given, sent at
   the scene's start only when given and again on each set; the bridge keeps
@@ -1176,6 +1180,13 @@ alike; 9.9.233, without shine, fails. It prints `BACKEND`. It names runtime
 1.11, so the sweep waits for that line; `shine.test.ts` feeds the check a
 pass, no shine, a shine that ignores the facing, a share of 0 that still
 shines, and squares that are not lit.
+
+**Brightness scales lit colours.** `cli/fixtures/actor-brightness` measures two
+faceted models at gains 1, 1.3 and 1.6 in a 1280 × 720 frame. It checks that
+linear luminance and its p90 minus p10 contrast scale with each gain and that
+the dark model stays darker. `OJ_BRIGHTNESS_SHOTS` saves the full PNGs and the
+display luma and linear luminance readings. Run it on a local host with
+`SetActorBrightness`.
 
 **A load budget reaches the engine.** `cli/fixtures/load-budget` calls
 `setLoadBudget(4)`, loads two models under it and sets it back to 0, reading
