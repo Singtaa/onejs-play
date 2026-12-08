@@ -221,6 +221,9 @@ export { isOnline, worldUrl } from "./play"
 export { share, copy } from "./share"
 export type { ShareData, ShareOptions, ShareResult, CopyResult } from "./share"
 
+export { Link } from "./link"
+export type { LinkProps } from "./link"
+
 // the editor
 
 // A value beside the line that made it, drawn in the OJPlay editor (show.ts).
