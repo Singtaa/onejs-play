@@ -181,6 +181,22 @@ describe("git with ojplay as its filter", () => {
 })
 
 describe("the pre-push hook", () => {
+    it.each(["UnityFS fixture", formatPointer({ sha256: sha("pack"), size: 42 })])("refuses a committed pack even if a later commit removed it", async (content) => {
+        const root = cart()
+        fs.writeFileSync(path.join(root, "people.OJBUNDLE"), content)
+        git(root, "add", "people.OJBUNDLE")
+        git(root, "commit", "-qm", "Add test file")
+        git(root, "rm", "-q", "people.OJBUNDLE")
+        git(root, "commit", "-qm", "Remove test file")
+        const head = git(root, "rev-parse", "HEAD").stdout.trim()
+        const stdin = `refs/heads/main ${head} refs/heads/main ${"0".repeat(40)}\n`
+        const said: string[] = []
+        expect(await prePush(root, "origin", `${site}/c/${SID}.git`, stdin, { say: (line: string) => said.push(line) })).toBe(1)
+        expect(said.join("\n")).toContain("private cart separately")
+        expect(said.join("\n")).toContain("people.OJBUNDLE")
+        expect(await seen()).toEqual([])
+    })
+
     function pushed() {
         const root = cart()
         const big = randomBytes(STORE_MIN_BYTES + 1)
