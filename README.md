@@ -426,6 +426,11 @@ Pass each returned model to `scene.spawn` as usual. A pack stays loaded for
 the life of its scene. `assetNames()` lists the files this build ships, and
 `assetShipped(name)` can tell whether the pack is listed.
 
+Keep private model packs out of cart Git and LFS. Upload the `.ojbundle`
+as the request body to the private staging cart's owner-authenticated
+`PUT /api/games/<sid>/assets/<name>` with its exact `Content-Length`. The
+pack belongs to the cart's asset map, and the cart source carries its digest.
+
 A game loads a `.glb` with `useModel`, gets a scene with `useScene`, and spawns
 copies of the model into it. Every call is a handle into
 `OneJS.Models.ModelBridge` (OneJS `Runtime/Models/`), which glTFast backs; the

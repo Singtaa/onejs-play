@@ -43,10 +43,11 @@ const LFS_TYPE = "application/vnd.git-lfs+json"
 const VERSION = "version https://git-lfs.github.com/spec/v1"
 const MAX_POINTER_BYTES = 1024
 const HOOK_MARK = "# ojplay pre-push: sends stored files before the push"
+const isModelPack = (name) => name.toLowerCase().endsWith(".ojbundle")
 
 /** Whether a file at `name` of `size` bytes leaves git. */
 export function isStored(name, size) {
-    return size >= STORE_MIN_BYTES && isUploadableAsset(name) && !name.toLowerCase().endsWith(".ojbundle")
+    return size >= STORE_MIN_BYTES && isUploadableAsset(name) && !isModelPack(name)
 }
 
 /** The store's object key for these bytes under this name. PlaySite storeKey. */
@@ -328,21 +329,19 @@ export async function filterProcess({ input = process.stdin, output = process.st
 // ---------- sending a push's stored files ----------
 
 /**
- * The pointers a push carries that the remote may lack, as { sha256, size,
- * name }: every blob reachable from the pushed tips and not from what the
- * remote already has, small enough to be a pointer and parsing as one.
+ * The asset objects reachable from the pushed tips that the remote may lack.
  */
-export function pointersToPush(cwd, updates, remoteName) {
+function assetsToPush(cwd, updates, remoteName) {
     const tips = updates.filter((u) => !/^0+$/.test(u.localSha)).map((u) => u.localSha)
-    if (tips.length === 0) return []
+    const names = new Map()
+    if (tips.length === 0) return names
     const known = updates.map((u) => u.remoteSha).filter((sha) => !/^0+$/.test(sha) && gitOut(["cat-file", "-e", sha], cwd) !== null)
     const listed = gitOut(["rev-list", "--objects", ...tips, "--not", ...known, `--remotes=${remoteName}`], cwd) ?? ""
-    const names = new Map()
     for (const line of listed.split("\n")) {
         const space = line.indexOf(" ")
         if (space > 0 && isUploadableAsset(line.slice(space + 1))) names.set(line.slice(0, space), line.slice(space + 1))
     }
-    return pointersAmong(cwd, names)
+    return names
 }
 
 /** Which of `names` (blob oid to path) are pointers, as { sha256, size, name }, one per stored object. */
@@ -462,7 +461,13 @@ export async function prePush(cwd, remoteName, url, stdin, { say = (line) => pro
         ].join("\n"))
         return 1
     }
-    const files = pointersToPush(cwd, updates, remoteName)
+    const objects = assetsToPush(cwd, updates, remoteName)
+    const modelPacks = [...new Set([...objects.values()].filter(isModelPack))].sort()
+    if (modelPacks.length > 0) {
+        say(`nothing was pushed: upload model packs to their private cart separately and keep them out of the commits being pushed: ${modelPacks.join(", ")}`)
+        return 1
+    }
+    const files = pointersAmong(cwd, objects)
     if (files.length === 0) return 0
     const bearer = tokenOf(cwd)
     if (!bearer) {
@@ -492,7 +497,7 @@ export function ojCommand() {
 
 /** The lines .git/info/attributes needs: every stored type through filter oj. */
 export function attributeRules() {
-    const exts = Object.keys(ASSET_TYPES).filter((ext) => isUploadableAsset(`x${ext}`))
+    const exts = Object.keys(ASSET_TYPES).filter((ext) => isUploadableAsset(`x${ext}`) && !isModelPack(ext))
     return exts.flatMap((ext) => [`*${ext} filter=oj -text`, `*${ext.toUpperCase()} filter=oj -text`]).join("\n") + "\n"
 }
 
