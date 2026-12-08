@@ -21,7 +21,7 @@
  * loaded models die with the scene.
  */
 
-import { useEffect, useState, useSyncExternalStore } from "react"
+import { useEffect, useMemo, useSyncExternalStore } from "react"
 import { assetFile, assetInfo, assetUrl, loadAssetBytes, loadTexture, textureIdentity } from "./asset"
 import { bridgeCall, bridgeHas } from "./bridge-call"
 import { csHas } from "./cs-host"
@@ -1648,6 +1648,30 @@ export async function forgetModel(name: string, options: { colorMask?: string, c
 }
 
 /**
+ * A resource owned by the current mount. The external store is recreated on
+ * a preview swap, so its native value never enters the hook state snapshot.
+ */
+function useSceneResource<T>(): [T | null, (value: T) => void] {
+    const store = useMemo(() => {
+        let value: T | null = null
+        const listeners = new Set<() => void>()
+        return {
+            read: () => value,
+            subscribe(listener: () => void) {
+                listeners.add(listener)
+                return () => { listeners.delete(listener) }
+            },
+            set(next: T) {
+                if (Object.is(value, next)) return
+                value = next
+                for (const listener of listeners) listener()
+            },
+        }
+    }, [])
+    return [useSyncExternalStore(store.subscribe, store.read), store.set]
+}
+
+/**
  * The hook form: null until the file has loaded. `options` as `loadModel`'s,
  * and `clips` may be the null another `useModel` gives while its file loads,
  * which this one waits for:
@@ -1656,7 +1680,7 @@ export async function forgetModel(name: string, options: { colorMask?: string, c
  *     const tom = useModel("villager.glb", { clips: moves })
  */
 export function useModel(name: string, options: { colorMask?: string, clips?: Model | null, shine?: Shine } = {}): Model | null {
-    const [model, setModel] = useState<Model | null>(null)
+    const [model, setModel] = useSceneResource<Model>()
     const { colorMask, clips } = options
     // By value, since a shine written inline is a new object every render.
     const shineMode = options.shine?.mode, shineStrength = options.shine?.strength
@@ -1693,7 +1717,7 @@ export function watchModel(name: string, loaded: (model: Model) => void, options
  * live scene is an error.
  */
 export function useScene(options: SceneOptions = {}): Scene | null {
-    const [scene, setScene] = useState<Scene | null>(null)
+    const [scene, setScene] = useSceneResource<Scene>()
     useEffect(() => {
         const created = createScene(options)
         setScene(created.scene)

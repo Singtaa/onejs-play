@@ -17,6 +17,8 @@ scene folder, `npm i`, build. Zero diff.
 Every proposed feature answers one question: does this also work in a real OneJS
 project? If not, it is cut, or it degrades to a documented no-op after eject.
 
+The OJPlay editor can restore compatible React gameplay state during live edits. The resources from `useScene` and `useModel` are created by the new mount.
+
 ## What is here
 
 | Module | Contents |
