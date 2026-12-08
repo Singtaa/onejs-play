@@ -25,6 +25,7 @@
 import { createRuntime, getCurrentRuntime, type ContainerRuntime } from "./runtime"
 import { createHostInputBackend, IDLE_INPUT, NO_INPUT_WARNING } from "./hostinput"
 import { createPressProbe } from "./over-ui"
+import { createUnityCursorHost } from "./cursor-host"
 import { setShareBrowser, type ShareBrowser } from "./share"
 import { setInputBackend } from "onejs-unity/input"
 
@@ -170,6 +171,7 @@ export function startStandalone(): ContainerRuntime {
         version: "standalone",
         viewport: size && { ...size, pixelRatio: pixelRatio() },
         inputSource: "host",
+        cursorHost: globalThis.document ? undefined : createUnityCursorHost(globalThis.CS?.UnityEngine),
     })
     applyPixelRatio()
 

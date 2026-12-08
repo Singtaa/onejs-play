@@ -27,4 +27,5 @@ export { createContainerInput } from "./input"
 export type { ContainerInput, InputSink, PointerLockHost } from "./input"
 
 export { createDomInputAdapter, hasDom } from "./adapter"
+export { createDomCursorHost, createUnityCursorHost } from "./cursor-host"
 export type { DomInputOptions } from "./adapter"

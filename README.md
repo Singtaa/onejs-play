@@ -59,6 +59,7 @@ project? If not, it is cut, or it degrades to a documented no-op after eject.
 | `input.ts` | Container-side: the input backend onejs-unity reads through, with the pointer lock's state (asked in a press's frame, else on the next press) |
 | `adapter.ts` | Container-side: browser events into that backend, the canvas's pointer lock (movement as delta while locked), and Unity's mouse moved to a press it saw no move to, since Unity presses UI Toolkit where the mouse last moved |
 | `standalone.ts` | Starting a runtime outside a container, which is what eject needs |
+| `cursor.ts`, `cursor-host.ts` | `setCursor({ rgba, size, hotspot })` uses a top-left RGBA8 image at 32×32 or 64×64 and a hotspot in 32 logical pixels. The browser uses its canvas cursor at 1x or 2x. A standalone Unity player uses its system cursor with the 32-pixel image. Pass `null` to clear. The host restores the cursor when the cart unloads. |
 | `hostinput.ts` | Outside a container: the real InputBridge with pointer reads converted to stage pixels; the lock is Unity's Cursor, through onejs-unity |
 
 Beside `src/`, two folders that are not the runtime:

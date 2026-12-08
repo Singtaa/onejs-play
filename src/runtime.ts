@@ -28,6 +28,7 @@ import type * as api from "./index"
 import { stageOf, type Stage } from "./stage"
 import { createContainerInput, type ContainerInput } from "./input"
 import { setPressCheck } from "./share"
+import { bindCursorHost, type CursorHost } from "./cursor"
 import { createPressProbe } from "./over-ui"
 import { setAssetBase } from "./asset"
 import { setPlayContext, type PlayContext } from "./play"
@@ -175,6 +176,8 @@ export interface RuntimeOptions {
      * a backend with nothing feeding it and read no input at all.
      */
     inputSource?: "container" | "host"
+    /** Set the host cursor until this runtime is disposed. */
+    cursorHost?: CursorHost
     /**
      * How many of the page's programs are still compiling (OneJS's
      * `SLProgramBridge.PendingCompiles`). Given, the clock holds behind the
@@ -347,6 +350,7 @@ export function createRuntime(options: RuntimeOptions): ContainerRuntime {
         },
     }
     current = oj
+    const unbindCursor = bindCursorHost(options.cursorHost)
     // onejs-react's useFrame runs on this runtime's frames, so it pauses with
     // the container and sees each frame's input edges.
     setFrameClock((callback) => oj.onFrame(callback))
@@ -387,6 +391,7 @@ export function createRuntime(options: RuntimeOptions): ContainerRuntime {
             remount?.()
         },
         dispose() {
+            unbindCursor()
             remount = null
             holdListeners.clear()
             callbacks.clear()

@@ -74,6 +74,9 @@ export type { Keyboard, Mouse, Gamepad, Touch, PointerType } from "onejs-unity/i
 // Sound, over Unity's AudioSource rather than WebAudio. WebAudio exists only in
 // a browser, so a game built on it could never leave the web, which is why the
 // container shadows it. Same API and same behaviour on every platform.
+export { setCursor } from "./cursor"
+export type { CursorImage } from "./cursor"
+
 export { audio, useSound } from "./audio"
 export type { Sound, Voice, PlayOptions } from "onejs-unity/audio"
 
