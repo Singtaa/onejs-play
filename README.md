@@ -417,6 +417,15 @@ The rule is the site's, copied, and PlaySite's
 
 ## 3D models
 
+A cart on a host with model pack support can load actor prefabs from a single
+Unity AssetBundle (.ojbundle) with `loadModelPack(name, { sha256, ids })`.
+Declare the SHA-256 of the exact pack file and the IDs of its
+`models-v1/<id>` prefab addresses. The loader verifies the bytes before
+asking Unity to open the pack and returns all requested models together.
+Pass each returned model to `scene.spawn` as usual. A pack stays loaded for
+the life of its scene. `assetNames()` lists the files this build ships, and
+`assetShipped(name)` can tell whether the pack is listed.
+
 A game loads a `.glb` with `useModel`, gets a scene with `useScene`, and spawns
 copies of the model into it. Every call is a handle into
 `OneJS.Models.ModelBridge` (OneJS `Runtime/Models/`), which glTFast backs; the

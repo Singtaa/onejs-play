@@ -118,6 +118,7 @@ function cart(name = "cart") {
 describe("the rule", () => {
     it("stores a served asset type at 1 MB and up, and nothing else", () => {
         expect(isStored("ship.glb", STORE_MIN_BYTES)).toBe(true)
+        expect(isStored("people.ojbundle", STORE_MIN_BYTES)).toBe(false)
         expect(isStored("ship.glb", STORE_MIN_BYTES - 1)).toBe(false)
         expect(isStored("art/bg.PNG", STORE_MIN_BYTES)).toBe(true)
         expect(isStored("words.json", STORE_MIN_BYTES * 2)).toBe(false)
