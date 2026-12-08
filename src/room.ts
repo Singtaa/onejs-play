@@ -61,7 +61,7 @@
  *     room.send({ x, y })
  */
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { EMPTY_ROOM, applyWire, invitedRoom, inviteLink, isHost as roomIsHost } from "./wire"
 import type { RoomState, Wire } from "./wire"
 import { getPlayContext, socketUrl, isPageHidden, onPageHidden } from "./play"
@@ -199,7 +199,9 @@ export function useRoom(where: string | QuickPlay, options: RoomOptions = {}): R
 
     const socket = useRef<WebSocket | null>(null)
     const closed = useRef(false)
-    const live = useRef<RoomState>(EMPTY_ROOM)
+    // This record belongs to the current socket. A preview swap mounts a new
+    // connection, which starts without peers until it receives its own welcome.
+    const live = useMemo(() => ({ current: EMPTY_ROOM }), [])
 
     const facade = useRef<Room | null>(null)
     if (facade.current === null) {
