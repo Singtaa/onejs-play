@@ -61,6 +61,17 @@ project? If not, it is cut, or it degrades to a documented no-op after eject.
 | `standalone.ts` | Starting a runtime outside a container, which is what eject needs |
 | `hostinput.ts` | Outside a container: the real InputBridge with pointer reads converted to stage pixels; the lock is Unity's Cursor, through onejs-unity |
 
+For a headless world with navigation workers, build the fixed floor ahead of time with
+`exportTiles()` and boot with those bytes as `kept` and `budget: 0`. The world
+thread calls `nav.prepareTile()` to gather at most one tile at a time. Send the
+job to a Node worker using `buildNavTileJob` from `ojplay/node`. The job's vertex
+and index buffers can be transferred. Keep the original job on the world thread
+and call `nav.applyTile(job, bytes)` there with that worker's result. A `null`
+result means an empty tile. On worker failure or cancellation, call
+`nav.discardTile(job)` so the tile can be retried. The previous tile remains queryable
+while the worker runs. `applyTile` returns `false` if the tile changed again or
+the result could not be installed. Use the same ojplay source pin in both threads.
+
 Beside `src/`, two folders that are not the runtime:
 
 | Folder | Contents |

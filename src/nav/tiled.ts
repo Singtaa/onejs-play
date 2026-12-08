@@ -29,7 +29,7 @@
  */
 
 import type { Vec3 } from "../models"
-import { NAV_DEFAULTS, buildNavTile, floorOf, loadRecast, navConfig, navNodes, navReach, nearestOn, wayOn, type Nav, type NavOptions, type NavSolid, type Recast } from "./nav"
+import { NAV_DEFAULTS, buildNavTile, floorOf, loadRecast, navConfig, navNodes, navReach, nearestOn, wayOn, type Nav, type NavOptions, type NavArea, type NavSolid, type Recast } from "./nav"
 
 /** Where `block` and `mark` change the floor: a box, turned about y by `yaw` degrees. */
 export interface NavBox {
@@ -73,7 +73,13 @@ export interface TiledNav extends Nav {
      * `budget: 0` to keep the timing yours.
      */
     update(ms?: number): number
-    /** Tiles waiting to be rebuilt. */
+    /** With budget: 0, take one dirty tile's independent worker input. Keep the returned job to apply or discard it. */
+    prepareTile(): NavTileJob | null
+    /** Install bytes built for this job or an empty result. False means the job was superseded or installation failed. */
+    applyTile(job: NavTileJob, bytes: Uint8Array | null): boolean
+    /** Release a failed or canceled job and leave its tile pending for retry. */
+    discardTile(job: NavTileJob): void
+    /** Tiles waiting to be rebuilt, including a worker job in progress. */
     readonly pending: number
     /** Tiles built. */
     readonly tiles: number
@@ -94,6 +100,46 @@ export interface TiledNav extends Nav {
      * dropped it finds that floor again the next time it is asked. Null when `from` is not on the floor, as `on` measures it.
      */
     reach(from: Vec3): NavReach | null
+}
+
+/** Structured clone of one tile's input. Only the original job can be applied to its nav. */
+export interface NavTileJob {
+    readonly x: number
+    readonly z: number
+    readonly cell: number
+    readonly cells: number
+    readonly border: number
+    readonly agent: Readonly<Pick<NavOptions, "radius" | "height" | "stepHeight" | "slope">>
+    readonly geometry: {
+        readonly verts: Float32Array<ArrayBuffer>
+        readonly tris: Uint32Array<ArrayBuffer>
+        readonly bmin: [number, number, number]
+        readonly bmax: [number, number, number]
+        readonly solids: readonly NavSolid[]
+        readonly marks: readonly NavArea[]
+    } | null
+}
+
+/** Recast work for a prepared tile. Run in the worker after importing ojplay/node. */
+export async function buildNavTileJob(job: NavTileJob): Promise<Uint8Array | null> {
+    const g = job.geometry
+    if (g === null) return null
+    const R = await loadRecast()
+    const config = tiledConfig(R, job.cell, job.cells, job.border, job.agent)
+    const ctx = new R.RecastBuildContext()
+    try {
+        const data = buildNavTile(R, ctx, config, g.verts, g.tris, g.bmin, g.bmax, g.solids, g.marks,
+            { x: job.x, z: job.z, maxPolys: 1 << POLY_BITS })
+        if (data === null) return null
+        try {
+            return data.toTypedArray()
+        } finally {
+            data.destroy()
+        }
+    } finally {
+        ctx.destroy()
+        R.Raw.destroy(config)
+    }
 }
 
 /** The floor reached from one place (TiledNav.reach). */
@@ -156,6 +202,13 @@ export const NAV_BUDGET = 1
 const TILE_BITS = 12
 const POLY_BITS = 22 - TILE_BITS
 const MAX_AREAS = 15
+
+function tiledConfig(R: Recast, cell: number, cells: number, border: number, agent: NavTileJob["agent"]): any {
+    const config = navConfig(R, cell, agent, { tileSize: cells, borderSize: border })
+    config.width = cells + border * 2
+    config.height = cells + border * 2
+    return config
+}
 
 /** A body's triangles in the world and the tiles they reach, cached while it stays put. */
 interface Entry {
@@ -302,6 +355,8 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
     private readonly held = new Map<number, TileHash>()
     private keptAnswer: KeptTiles | null = null
     private readonly stale = new Set<number>()
+    private readonly agent: NavTileJob["agent"]
+    private work: { key: number, hash: TileHash | null, job: NavTileJob } | null = null
     /** Bodies changed since the last update, read then, since a mesh body's triangles come after it is made. */
     private readonly changed = new Set<B>()
     private rescan = true
@@ -323,9 +378,8 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         this.budget = o.budget ?? NAV_BUDGET
         const walkableRadius = Math.ceil(radius / this.cs)
         this.border = walkableRadius + 3
-        this.config = navConfig(R, this.cs, o, { tileSize: this.cells, borderSize: this.border })
-        this.config.width = this.cells + this.border * 2
-        this.config.height = this.cells + this.border * 2
+        this.agent = { radius, height, stepHeight: o.stepHeight, slope: o.slope }
+        this.config = tiledConfig(R, this.cs, this.cells, this.border, this.agent)
         this.navMesh = new R.NavMesh()
         const params = R.NavMeshParams.create({ orig: { x: 0, y: 0, z: 0 }, tileWidth: this.tileSize, tileHeight: this.tileSize, maxTiles: 1 << TILE_BITS, maxPolys: 1 << POLY_BITS })
         if (!this.navMesh.initTiled(params)) throw new Error("[oj] world.nav: the tiled navigation mesh did not start")
@@ -343,7 +397,11 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
     get disposed(): boolean { return this.gone }
     get pending(): number {
         if (!this.gone) this.settle()
-        return this.stale.size
+        return this.pendingCount()
+    }
+
+    private pendingCount(): number {
+        return this.stale.size + (this.work !== null && !this.stale.has(this.work.key) ? 1 : 0)
     }
     get tiles(): number { return this.built.size }
     get kept(): KeptTiles | null { return this.keptAnswer }
@@ -420,27 +478,101 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         this.live()
         const start = navClock.now()
         this.settle()
-        if (!(ms > 0)) return this.stale.size
+        if (!(ms > 0)) return this.pendingCount()
         let n = 0
         for (const k of this.stale) {
+            if (k === this.work?.key) continue
             // At least one a call, so a frame always gets somewhere, then while the time lasts.
             if (n++ > 0 && navClock.now() - start >= ms) break
             this.stale.delete(k)
             this.buildTile(k)
         }
         this.fitQuery()
-        return this.stale.size
+        return this.pendingCount()
+    }
+
+    prepareTile(): NavTileJob | null {
+        this.live()
+        if (this.work !== null) return null
+        this.settle()
+        for (const k of this.stale) {
+            const input = this.tileInput(k)
+            this.stale.delete(k)
+            if (input === null) continue
+            const [x, z] = unkey(k)
+            const g = input.geometry
+            const job: NavTileJob = {
+                x, z, cell: this.cs, cells: this.cells, border: this.border, agent: { ...this.agent },
+                geometry: g === null ? null : {
+                    ...g,
+                    verts: Float32Array.from(g.verts),
+                    tris: Uint32Array.from(g.tris),
+                    solids: g.solids.map(({ poly, ymin, ymax }) => ({ poly: [...poly], ymin, ymax })),
+                    marks: input.marks.map(({ poly, hmin, hmax, area }) => ({ poly: [...poly], hmin, hmax, area })),
+                },
+            }
+            this.work = { key: k, hash: input.hash, job }
+            return job
+        }
+        return null
+    }
+
+    applyTile(job: NavTileJob, bytes: Uint8Array | null): boolean {
+        const work = this.work
+        if (work === null || work.job !== job) return false
+        this.settle()
+        this.work = null
+        const k = work.key
+        if (this.stale.has(k)) return false
+        if (bytes === null) {
+            this.dropTile(k)
+            if (work.hash !== null) this.held.set(k, work.hash)
+            return true
+        }
+        // Read the pinned Detour mesh header before passing bytes into WASM. Positions 8 and 12 are tile x and z.
+        if (bytes.byteLength < 100) {
+            this.stale.add(k)
+            return false
+        }
+        const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        const [x, z] = unkey(k)
+        if (header.getInt32(8, true) !== x || header.getInt32(12, true) !== z) {
+            this.stale.add(k)
+            return false
+        }
+        // Detour frees its data on removal. Keep its bytes and reference for rollback.
+        const old = this.built.get(k)
+        const oldTile = old === undefined ? null : this.navMesh.getTileByRef(old)
+        const previous = oldTile === null ? null : Uint8Array.from({ length: oldTile.dataSize() }, (_, i) => oldTile.data(i))
+        const oldHash = this.held.get(k)
+        const data = this.bytesForTile(bytes)
+        this.dropTile(k)
+        try {
+            this.addTile(k, data)
+        } catch {
+            this.stale.add(k)
+            if (previous !== null) this.addTile(k, this.bytesForTile(previous), old)
+            if (oldHash !== undefined) this.held.set(k, oldHash)
+            return false
+        }
+        if (work.hash !== null) this.held.set(k, work.hash)
+        this.fitQuery()
+        return true
+    }
+
+    discardTile(job: NavTileJob): void {
+        if (this.work?.job !== job) return
+        this.stale.add(this.work.key)
+        this.work = null
     }
 
     // ---------- one tile ----------
 
-    private buildTile(k: number): void {
-        const R = this.R, [tx, tz] = unkey(k)
+    private tileInput(k: number) {
         const bodies = this.byTile.get(k)
         if (bodies === undefined || bodies.size === 0) {
             this.byTile.delete(k)
-            this.dropTile(k)
-            return
+            return this.held.has(k) ? { hash: null, geometry: null, marks: [] } : null
         }
         // What the tile is built from: its bodies, each hashed once when read, and its marks.
         const marks = [...this.marksByTile.get(k) ?? []]
@@ -455,28 +587,46 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         // Asked to build from what it was built from, built or found empty: nothing to do, not even reading its triangles.
         // A mark added and taken away, a body made again the same, or a kept tile the world still matches.
         const held = this.held.get(k)
-        if (held !== undefined && held[0] === hash[0] && held[1] === hash[1]) return
+        if (held !== undefined && held[0] === hash[0] && held[1] === hash[1]) return null
+        return { hash, geometry: this.gather(k, bodies), marks }
+    }
+
+    private buildTile(k: number): void {
+        const R = this.R, [tx, tz] = unkey(k)
+        const input = this.tileInput(k)
+        if (input === null) return
         this.dropTile(k)
-        const g = this.gather(k, bodies)
+        const { hash, geometry: g, marks } = input
         // Geometry in the apron alone makes no polygons: empty, and known to be.
-        this.held.set(k, hash)
+        if (hash !== null) this.held.set(k, hash)
         if (g === null) return
         try {
             const data = buildNavTile(R, this.ctx, this.config, g.verts, g.tris, g.bmin, g.bmax, g.solids, marks, { x: tx, z: tz, maxPolys: 1 << POLY_BITS })
-            if (data === null) return
-            const added = this.navMesh.addTile(data, R.Detour.DT_TILE_FREE_DATA, 0)
-            // The navmesh owns the bytes now and frees them with the tile; let go of the wrapper alone.
-            data.raw.isView = true
-            data.destroy()
-            if (R.statusFailed(added.status)) throw new Error(`adding it (${R.statusToReadableString(added.status)})`)
-            this.built.set(k, added.tileRef)
-            this.polyCount += this.polygonsOf(added.tileRef)
-            this.shape++
+            if (data !== null) this.addTile(k, data)
         } catch (e) {
             // Not known: tried again when next stale.
             this.held.delete(k)
             console.error(`[oj] world.nav: tile ${tx}, ${tz} did not build: ${e instanceof Error ? e.message : String(e)}`)
         }
+    }
+
+    private bytesForTile(bytes: Uint8Array) {
+        const data = new this.R.UnsignedCharArray()
+        data.copy(bytes)
+        return data
+    }
+
+    private addTile(k: number, data: InstanceType<Recast["UnsignedCharArray"]>, lastRef = 0): void {
+        const R = this.R
+        const added = this.navMesh.addTile(data, R.Detour.DT_TILE_FREE_DATA, lastRef)
+        const failed = R.statusFailed(added.status)
+        // The navmesh takes ownership only on success.
+        if (!failed) data.raw.isView = true
+        data.destroy()
+        if (failed) throw new Error(`adding it (${R.statusToReadableString(added.status)})`)
+        this.built.set(k, added.tileRef)
+        this.polyCount += this.polygonsOf(added.tileRef)
+        this.shape++
     }
 
     /** The triangles that reach into a tile and its apron, or null when none reaches inside the tile proper. */
@@ -819,6 +969,7 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
     dispose(): void {
         if (this.gone) return
         this.gone = true
+        this.work = null
         this.unwatch()
         this.query.destroy()
         this.navMesh.destroy()

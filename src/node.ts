@@ -19,6 +19,8 @@
 import fs from "node:fs"
 import { setWasmModule } from "./wasm"
 
+export { buildNavTileJob, type NavTileJob } from "./nav/tiled"
+
 const g = globalThis as any
 
 /** A value that survives any property access, call, or construction. */
