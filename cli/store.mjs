@@ -46,7 +46,7 @@ const HOOK_MARK = "# ojplay pre-push: sends stored files before the push"
 
 /** Whether a file at `name` of `size` bytes leaves git. */
 export function isStored(name, size) {
-    return size >= STORE_MIN_BYTES && isUploadableAsset(name)
+    return size >= STORE_MIN_BYTES && isUploadableAsset(name) && !name.toLowerCase().endsWith(".ojbundle")
 }
 
 /** The store's object key for these bytes under this name. PlaySite storeKey. */

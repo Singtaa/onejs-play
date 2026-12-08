@@ -8,10 +8,12 @@
  * from the hex a cart writes, the same convention as fx and the painter.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
-import { createScene as createSceneRaw, forgetModel, loadModel, watchModel, SCENE_DEFAULTS, type Model, type SceneOptions } from "../models"
+import { createScene as createSceneRaw, forgetModel, loadModel, loadModelPack, watchModel, SCENE_DEFAULTS, type Model, type SceneOptions } from "../models"
 import { createRuntime } from "../runtime"
 import { setInputBackend } from "onejs-unity/input"
 import { Color } from "../color"
+import { setAssetBase, setAssetMap } from "../asset"
+import { sha256Hex } from "../light/sha256"
 import { fakeCS, missingMember } from "./fake-cs"
 
 // A colour mask's picture, which loadTexture would ask Unity for.
@@ -37,11 +39,13 @@ function recorder(): any {
     return new Proxy({}, {
         get(_t, name: string) {
             if (name === "ActorCount") return 0
+            if (name === "ModelPackVersion" && !missing.has(name)) return 1
             if (missing.has(name)) return missingMember("OneJS.Models.ModelBridge", name)
             if (readsUndefined.has(name)) return undefined
             return (...args: unknown[]) => {
                 calls.push([name, ...args])
                 if (name === "Load") return Promise.resolve(7)
+                if (name === "LoadModelPack") return Promise.resolve("11,12,13,14")
                 if (name === "Clips") return "idle"
                 if (name === "Joints") return "hips\nhead"
                 if (name === "Parts") return "body\nskirt"
@@ -97,6 +101,55 @@ describe("a host without ModelBridge", () => {
             "System.IO.Path": { Combine: (...parts: string[]) => parts.join("/") },
         })
         await expect((async () => loadModel("other.glb"))()).rejects.toThrow("3D models need glTFast")
+    })
+})
+
+describe("packed models", () => {
+    const bytes = Uint8Array.of(1, 2, 3, 4)
+    const digest = sha256Hex(bytes)
+    const ids = ["m-Br", "m-Rd", "f-Br", "f-Rd"] as const
+
+    beforeEach(() => {
+        createScene()
+        setAssetBase("https://cart.example/assets")
+    })
+
+    afterEach(() => {
+        vi.unstubAllGlobals()
+        setAssetBase(null)
+    })
+
+    it("opens one verified private asset and shares the models with concurrent callers", async () => {
+        setAssetMap({ "people.ojbundle": [digest, bytes.byteLength] }, { store: "https://store.example" })
+        const fetch = vi.fn(async () => ({ ok: true, arrayBuffer: async () => bytes.buffer }))
+        vi.stubGlobal("fetch", fetch)
+        const [models, duplicate] = await Promise.all([
+            loadModelPack("people.ojbundle", { sha256: digest, ids }),
+            loadModelPack("people.ojbundle", { sha256: digest, ids: [...ids].reverse() }),
+        ])
+        expect(duplicate).toBe(models)
+        expect(models["f-Br"]).toMatchObject({ id: 11, clips: ["idle"], joints: ["hips", "head"] })
+        expect(models["m-Rd"].id).toBe(14)
+        expect(fetch).toHaveBeenCalledTimes(1)
+        expect(fetch).toHaveBeenCalledWith(`https://cart.example/assets/${digest}/people.ojbundle`)
+        expect(of("LoadModelPack")).toEqual([["LoadModelPack", bytes, "f-Br\nf-Rd\nm-Br\nm-Rd"]])
+    })
+
+    it("does not import a digest mismatch and allows a retry", async () => {
+        const fetch = vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }))
+        vi.stubGlobal("fetch", fetch)
+        await expect(loadModelPack("people.ojbundle", { sha256: digest, ids })).rejects.toThrow("SHA-256")
+        expect(of("LoadModelPack")).toEqual([])
+        fetch.mockResolvedValueOnce({ ok: true, arrayBuffer: async () => bytes.buffer })
+        await expect(loadModelPack("people.ojbundle", { sha256: digest, ids })).resolves.toHaveProperty("m-Rd")
+    })
+
+    it("reports an old runtime before fetching a pack", async () => {
+        missing.add("ModelPackVersion")
+        const fetch = vi.fn()
+        vi.stubGlobal("fetch", fetch)
+        await expect(loadModelPack("people.ojbundle", { sha256: digest, ids })).rejects.toThrow("needs a newer OneJS runtime")
+        expect(fetch).not.toHaveBeenCalled()
     })
 })
 

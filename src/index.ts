@@ -102,7 +102,7 @@ export type { Nav, NavOptions } from "./nav/nav"
 export type { TiledNav, TiledNavOptions, KeptTiles, NavReach, NavBox, NavMark, NavMarkOptions, PathOptions } from "./nav/tiled"
 
 // 3D models behind the cart's UI.
-export { loadModel, setLoadBudget, useModel, useScene, createScene, SCENE_DEFAULTS } from "./models"
+export { loadModel, loadModelPack, setLoadBudget, useModel, useScene, createScene, SCENE_DEFAULTS } from "./models"
 export type {
     Model, Actor, ActorLight, Scene, SceneOptions, SpawnOptions, PointLight, PointLightOptions, Vec3,
     Rotation, DissolveOptions, CameraOptions, SunOptions, AmbientOptions, AmbientOcclusion, FogOptions, SkyOptions, Reflections,
@@ -133,7 +133,7 @@ export type { Rng, Random, Noise, NoiseOptions } from "./random"
 
 // a game's own files
 
-export { assetUrl, assetInfo, setAssetMap, loadTexture, useTexture, loadFont, useFont, useFlipbook, loadSheet } from "./asset"
+export { assetUrl, assetInfo, assetNames, assetShipped, setAssetMap, loadTexture, useTexture, loadFont, useFont, useFlipbook, loadSheet } from "./asset"
 export { preload, unload } from "./preload"
 /**
  * Highlighted code, for any game that wants to show its own source.
@@ -146,6 +146,7 @@ export { tokenize, tokenizeLine, CODE_THEME } from "./code"
 export type { Token, TokenKind, CodeTheme } from "./code"
 export type { CodeProps } from "./code-view"
 export type { UvRect, AssetEntry } from "./asset"
+export type { ModelPackOptions } from "./models"
 
 /**
  * The texture pipeline: build and process images on the GPU.
