@@ -706,8 +706,13 @@ keeps a mode's players together.
 room (`?room=q.ffa.3`), while it has a seat and is joinable; otherwise they are
 matched as anybody else. Runs from the editor get rooms of their own, so
 testing a change never puts you in a match with the cart's players.
-When a live edit remounts the cart, its replacement socket starts disconnected
-and shows its own peers when the relay welcomes it.
+When a live edit remounts the cart, the player keeps their seat: the old
+socket stays open for `SEAT_WAIT_MS` (1.5 s) after the unmount, a `useRoom` for
+the same room mounted in that time connects with the same seat, and the relay
+gives it the old socket's place, so the id and name stay and the other players
+hear no leave and no join. The replacement starts disconnected and shows its
+peers when the relay welcomes it. An unmount nothing replaces leaves
+`SEAT_WAIT_MS` later; `room.close()` leaves at once.
 
 A dropped connection that comes back within a minute gets its own id and name
 back, so a game keeps its score; `onJoin` says `back`. A page that is hidden (a

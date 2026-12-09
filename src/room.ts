@@ -153,13 +153,109 @@ export interface Room {
      * Silently dropped while offline, so a game can send unconditionally.
      */
     send(data: RoomMessage, to?: number): void
-    /** Leaves for good. The hook does this on unmount. */
+    /**
+     * Leaves for good, now.
+     *
+     * Unmounting leaves too, SEAT_WAIT_MS later: a hook for the same room
+     * mounted in that time takes the seat back (a live edit), and the room
+     * hears nothing.
+     */
     close(): void
 }
 
 /** How long to wait before trying again, growing to a ceiling. */
 const RETRY_MIN_MS = 400
 const RETRY_MAX_MS = 8000
+
+/**
+ * How long a seat waits for the hook that replaces the one that let it go.
+ *
+ * A live edit swaps a cart's code inside the same page: every useRoom
+ * unmounts and the new code's mounts a few hundred milliseconds later (359
+ * to 718 ms measured on staging, 8 Dec 2026). Without this each save seated
+ * the player again with a new id and name, so a friend saw them leave and a
+ * stranger join, and anything a game kept by id was orphaned.
+ */
+export const SEAT_WAIT_MS = 1500
+
+/**
+ * A seat a hook let go of: its socket, still open, and the room quick play put
+ * it in. The room only sees the socket close if nobody takes the seat back.
+ */
+export interface LooseSeat {
+    seat: string
+    joined: string
+    socket: WebSocket | null
+}
+
+interface Waiting extends LooseSeat {
+    timer: ReturnType<typeof setTimeout>
+}
+
+/**
+ * Seats let go of on this page, by room key, oldest first. Module state on
+ * purpose: oj is loaded once per page and outlives the carts swapped into it.
+ */
+const looseSeats = new Map<string, Waiting[]>()
+
+/**
+ * Holds a seat for SEAT_WAIT_MS, then closes its socket for good.
+ *
+ * A socket still connecting is closed now instead: had it reached the room
+ * after the hook that takes its seat, it would take the seat back and close
+ * the newer socket.
+ */
+export function letSeatGo(key: string, loose: LooseSeat): void {
+    let socket = loose.socket
+    if (socket !== null) {
+        socket.onmessage = null
+        socket.onopen = null
+        socket.onerror = null
+        socket.onclose = null
+        if (socket.readyState !== 1) {
+            closeQuietly(socket)
+            socket = null
+        }
+    }
+    const waiting: Waiting = {
+        seat: loose.seat, joined: loose.joined, socket,
+        timer: setTimeout(() => {
+            const queue = looseSeats.get(key)
+            const at = queue?.indexOf(waiting) ?? -1
+            if (at === -1) return
+            queue!.splice(at, 1)
+            if (queue!.length === 0) looseSeats.delete(key)
+            if (waiting.socket !== null) closeQuietly(waiting.socket)
+        }, SEAT_WAIT_MS),
+    }
+    const queue = looseSeats.get(key)
+    if (queue === undefined) looseSeats.set(key, [waiting])
+    else queue.push(waiting)
+}
+
+/**
+ * The oldest seat let go of for this room, if one is still waiting.
+ *
+ * Its socket is handed over open. Connect with the same seat and close it
+ * once the new socket opens: the room gives the new one the old one's place
+ * and tells nobody (PlaySite's room.ts, admit).
+ */
+export function takeSeat(key: string): LooseSeat | null {
+    const queue = looseSeats.get(key)
+    const waiting = queue?.shift()
+    if (waiting === undefined) return null
+    if (queue!.length === 0) looseSeats.delete(key)
+    clearTimeout(waiting.timer)
+    return { seat: waiting.seat, joined: waiting.joined, socket: waiting.socket }
+}
+
+function closeQuietly(socket: WebSocket): void {
+    try {
+        socket.close()
+    } catch {
+        // Already gone.
+    }
+}
 
 /** A room name has to survive being a URL segment. */
 export function validRoomName(name: string): boolean {
@@ -199,6 +295,8 @@ export function useRoom(where: string | QuickPlay, options: RoomOptions = {}): R
 
     const socket = useRef<WebSocket | null>(null)
     const closed = useRef(false)
+    // Set by close(): a game that leaves for good does not hold its seat.
+    const left = useRef(false)
     // This record belongs to the current socket. A preview swap mounts a new
     // connection, which starts without peers until it receives its own welcome.
     const live = useMemo(() => ({ current: EMPTY_ROOM }), [])
@@ -246,6 +344,7 @@ export function useRoom(where: string | QuickPlay, options: RoomOptions = {}): R
             },
             close() {
                 closed.current = true
+                left.current = true
                 socket.current?.close()
             },
         }
@@ -263,15 +362,25 @@ export function useRoom(where: string | QuickPlay, options: RoomOptions = {}): R
             return
         }
         // This hook's seat, kept across its own reconnects so a dropped
-        // connection comes back as the same player (same id and name).
-        const seat = Math.random().toString(36).slice(2, 12) || "s"
+        // connection comes back as the same player (same id and name), and
+        // across a remount within SEAT_WAIT_MS, which is how a live edit
+        // keeps the player in the room.
+        const taken = takeSeat(key)
+        const seat = taken?.seat ?? (Math.random().toString(36).slice(2, 12) || "s")
+        // The socket that held the seat, open until this one is.
+        let previous = taken?.socket ?? null
+        const dropPrevious = () => {
+            if (previous === null) return
+            closeQuietly(previous)
+            previous = null
+        }
         const query = `v=${PROTOCOL}&seat=${seat}${context.token === undefined ? "" : `&token=${encodeURIComponent(context.token)}`}`
         /**
          * The room quick play put this hook in, once a welcome has said.
          * Reconnects go there, so a dropped player returns to its own match
          * and its own seat instead of being matched into another.
          */
-        let joined = ""
+        let joined = taken?.joined ?? ""
         // The room an invite link named, asked for until a welcome says where this hook is.
         const invited = quick === null ? "" : invitedRoom(context.room, quick.pool)
         const address = () => joined !== ""
@@ -280,6 +389,7 @@ export function useRoom(where: string | QuickPlay, options: RoomOptions = {}): R
                 : `&quick=${quick.max}${invited === "" ? "" : `&at=${encodeURIComponent(invited)}`}`}`
 
         closed.current = false
+        left.current = false
         let retry = RETRY_MIN_MS
         let timer: ReturnType<typeof setTimeout> | null = null
         let heartbeat: ReturnType<typeof setInterval> | null = null
@@ -312,6 +422,10 @@ export function useRoom(where: string | QuickPlay, options: RoomOptions = {}): R
 
             ws.onopen = () => {
                 retry = RETRY_MIN_MS
+                // The room seats a socket before it answers the upgrade, so
+                // this one already has the seat and the room has closed the
+                // one it replaced. Closing ours as well tells the room nothing.
+                dropPrevious()
                 /**
                  * A heartbeat, because message traffic is not liveness.
                  *
@@ -370,6 +484,9 @@ export function useRoom(where: string | QuickPlay, options: RoomOptions = {}): R
                 if (heartbeat !== null) { clearInterval(heartbeat); heartbeat = null }
                 if (socket.current !== ws) return
                 socket.current = null
+                // Never opened: the seat is this hook's to reconnect with, and
+                // the old socket is no use holding it.
+                dropPrevious()
                 apply(EMPTY_ROOM)
                 render()
                 handlers.current.onClose?.(reason)
@@ -393,7 +510,17 @@ export function useRoom(where: string | QuickPlay, options: RoomOptions = {}): R
             if (heartbeat !== null) clearInterval(heartbeat)
             const ws = socket.current
             socket.current = null
-            ws?.close()
+            if (left.current) {
+                dropPrevious()
+                ws?.close()
+                return
+            }
+            // Until this hook's socket opens, the room has the old one in the seat.
+            const holding = ws !== null && ws.readyState === 1 ? ws : previous ?? ws
+            if (ws !== null && ws !== holding) closeQuietly(ws)
+            if (previous !== null && previous !== holding) closeQuietly(previous)
+            previous = null
+            letSeatGo(key, { seat, joined, socket: holding })
         }
         // Deliberately keyed on the room alone: the handlers live in a ref, so
         // a parent re-rendering does not disconnect everyone. `key` is `name`
