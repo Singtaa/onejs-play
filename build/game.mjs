@@ -471,6 +471,7 @@ export async function buildGame(esbuild, files, entry, options = {}) {
         // Identifiers unminified only where show is tagged: that is what lets
         // the tagging read which variable holds oj (show-sites.mjs).
         ...(showSites ? { minifyWhitespace: true, minifySyntax: true } : { minify: true }),
+        keepNames: options.keepNames === true,
         target: "es2022",
         /*
          * A map only on request (PlaySite's editor, to read a runtime error's

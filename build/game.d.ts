@@ -129,6 +129,8 @@ export function buildGame(
          * files never import show from oj builds exactly as without it.
          */
         showSites?: boolean
+        /** Retain component names for preview snapshots across different builds. */
+        keepNames?: boolean
         /**
          * Every file the build ships, by name, as `[sha256, bytes]`: the
          * cart's own, and each used cart's under its key
