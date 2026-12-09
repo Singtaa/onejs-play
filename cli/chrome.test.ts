@@ -160,6 +160,19 @@ describe("Chrome's own log", () => {
         }
     })
 
+    // Tachi 448baf80: PrimoEden's greybox Open runs a headed window that may be
+    // covered, and Chrome slows a covered window to about a frame a second.
+    it("adds a caller's own switches before the page, and refuses any that would take the browser from launch", () => {
+        const keepRunning = ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"]
+        const plain = chromeArgs({ headless: false, window: [960, 540], profile: "/tmp/p" })
+        const args = chromeArgs({ headless: false, window: [960, 540], profile: "/tmp/p", extra: keepRunning })
+        expect(args).toEqual([...plain.slice(0, -2), ...keepRunning, ...plain.slice(-2)])
+        expect(args.at(-1)).toBe("about:blank")
+        for (const bad of ["https://example.com", "--user-data-dir=/tmp/q", "--remote-debugging-port=9222", "--headless=new", "--remote-debugging-pipe", 7]) {
+            expect(() => chromeArgs({ headless: false, window: [960, 540], profile: "/tmp/p", extra: [bad] })).toThrow(String(bad))
+        }
+    })
+
     it("is kept by keep() for any run that failed, and keep() says null with no log asked for", async () => {
         const folder = makeTemp("oj-log-")
         const log = chromeLog(path.join(folder, "oj-chrome-y"), folder)!

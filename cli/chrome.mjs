@@ -146,7 +146,27 @@ const timeFor = (method) => method === "Page.captureScreenshot" ? CAPTURE_MS : C
  * on an Apple silicon Mac gets the real GPU ("ANGLE Metal Renderer") with no
  * flag at all; elsewhere it may fall back to software anyway.
  */
-export function chromeArgs({ headless, window, profile, gpu = false, log = null }) {
+/**
+ * The switches launch() owns: the profile, the debugging port and headless
+ * mode are how it finds and drives the browser it started, so a caller's own
+ * cannot replace them.
+ */
+const OWNED_SWITCHES = ["--user-data-dir", "--remote-debugging-port", "--remote-debugging-pipe", "--headless"]
+
+/**
+ * A caller's own switches, as given, once each is a switch launch() leaves to
+ * it. Anything not starting "--" would be read as a page to open.
+ */
+function callerSwitches(extra) {
+    for (const arg of extra) {
+        if (typeof arg !== "string" || !arg.startsWith("--")) throw new Error(`Chrome's extra args take switches that start with --, not ${JSON.stringify(arg) ?? String(arg)}`)
+        const name = arg.split("=")[0]
+        if (OWNED_SWITCHES.includes(name)) throw new Error(`${arg} is launch()'s own: it is how the run finds the browser it started`)
+    }
+    return extra
+}
+
+export function chromeArgs({ headless, window, profile, gpu = false, log = null, extra = [] }) {
     return [
         ...(headless ? ["--headless=new"] : []),
         "--remote-debugging-port=0", `--user-data-dir=${profile}`,
@@ -194,6 +214,8 @@ export function chromeArgs({ headless, window, profile, gpu = false, log = null 
         // Chrome's own account of itself, asked for with OJ_CHROME_LOG (chromeLog):
         // its verbose log and its network log, for a stall nothing else can name.
         ...(log ? ["--enable-logging", `--log-file=${log.file}`, "--v=1", `--log-net-log=${log.netlog}`] : []),
+        // The caller's own (launch's `args`), after every default and before the page.
+        ...callerSwitches(extra),
         `--window-size=${window[0]},${window[1]}`,
         "about:blank",
     ]
@@ -230,12 +252,21 @@ export function activePort(text) {
     return port > 0 && port < 65536 ? port : null
 }
 
-export async function launch({ headless = true, gpu = false, window = [960, 540], say = () => {}, profilePrefix = "oj-chrome-" } = {}) {
+/**
+ * Starts a Chrome of this run's own and returns its Browser. `args` adds
+ * Chrome switches after the defaults, for a caller with a need nobody else
+ * has: PrimoEden's greybox keeps a covered window drawing at full speed with
+ * --disable-backgrounding-occluded-windows (Tachi 448baf80). Switches that
+ * launch() needs to find its browser are refused.
+ */
+export async function launch({ headless = true, gpu = false, window = [960, 540], say = () => {}, profilePrefix = "oj-chrome-", args: extra = [] } = {}) {
     // Checked before Chrome starts, so an old Node fails with the fix in hand
     // rather than "WebSocket is not defined" after starting a browser for nothing.
     if (typeof WebSocket !== "function") {
         throw new Error(`oj drives Chrome over Node's built-in WebSocket, which needs Node 22 or newer; this is Node ${process.versions.node}.`)
     }
+    // Checked before Chrome starts too, so a refused switch costs no browser.
+    callerSwitches(extra)
     const binary = findChrome({ headless })
     // The prefix names this run's browsers and nothing else. A harness that
     // sweeps orphans with `pkill -f <prefix>` gives its own, so the sweep
@@ -243,7 +274,7 @@ export async function launch({ headless = true, gpu = false, window = [960, 540]
     sweepOrphans(profilePrefix, { say })
     const profile = makeTemp(profilePrefix)
     const log = chromeLog(profile)
-    const args = chromeArgs({ headless, window, profile, gpu, log })
+    const args = chromeArgs({ headless, window, profile, gpu, log, extra })
     const began = Date.now()
     const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`
     const child = spawn(binary, args, { stdio: ["ignore", "ignore", "pipe"], detached: process.platform !== "win32" })
