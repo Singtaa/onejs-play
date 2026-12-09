@@ -1,0 +1,10 @@
+{
+    "schema": 1,
+    "runtime": "1.12",
+    "name": "Shader 101",
+    "author": "learn",
+    "description": "Change one number in a shader and a 3D fractal becomes a new one. Your first shader edit.",
+    "entry": "index.tsx",
+    "tags": ["learn", "shader", "3d"],
+    "controls": ["pointer", "touch"]
+}

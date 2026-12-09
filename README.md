@@ -677,7 +677,8 @@ Things that are not obvious from the code:
 `scripts/make-models.mjs` writes the examples' simple models (boxes and
 cylinders in flat colours), so none of their `.glb` files lacks a source.
 `scripts/stage-showcase.mjs` puts the showcase carts (Mandelbulb, Metaballs,
-Cornell Box, Wrecking Ball, Curl Ink) on play-staging as `@learn`, unlisted,
+Cornell Box, Wrecking Ball, Curl Ink) and the lessons made from two of them
+(Shader 101, Physics 101) on play-staging as `@learn`, unlisted,
 and `scripts/showcase-staging.json` keeps their sids; production goes through
 oj-play.
 
@@ -872,6 +873,8 @@ way, and they typecheck against `oj` exactly as a published game does:
 | `cornell-box` | 123.4 KB | A path tracer accumulating over `previous`, restarted by every change, with one trace call a loop step so it compiles fast without a GPU |
 | `wrecking-ball` | 13.7 KB | Rigid bodies from `useWorld` on `scene.mesh` models, a kinematic ball on a pendulum, dust as closed-form puffs on one mesh, and a rewind played from recorded poses then settled by `world.restore` |
 | `curl-ink` | 46.3 KB | Dye advected through a curl-noise velocity field over `previous`: semi-Lagrangian steps read back through a nine-tap Catmull-Rom so filaments stay sharp, four wandering sources, and a drag that stirs |
+| `shader-101` | 64.8 KB | Mandelbulb as a first lesson: one card asking for one edit in the `.sl` file, which notices the edit across the remount a save causes, and a playtest that makes the edit and puts the file back |
+| `physics-101` | 12.3 KB | Wrecking Ball as a first lesson: the chain's length in its own file for the card to ask about and watch |
 
 Every one typechecks against `oj` exactly as a published game does, the
 logic in each is tested without a screen, and `npm test` also runs `ojplay test` on

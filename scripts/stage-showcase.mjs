@@ -1,4 +1,5 @@
-// Puts the showcase carts on play-staging as @learn, unlisted, with the game
+// Puts the showcase carts, and the 101 lessons made from two of them, on
+// play-staging as @learn, unlisted, with the game
 // page on and the cart's cover uploaded, and only there. Production and Home
 // go through oj-play, never this script.
 //
@@ -15,7 +16,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
-const SHOWCASE = ["mandelbulb", "metaballs", "cornell-box", "wrecking-ball", "curl-ink"]
+const SHOWCASE = ["mandelbulb", "metaballs", "cornell-box", "wrecking-ball", "curl-ink", "shader-101", "physics-101"]
 const stage = "https://play-staging.onejs.com"
 const examples = join(import.meta.dirname, "..", "examples")
 const token = readFileSync(join(homedir(), ".config/onejs/staging/learn-token"), "utf8").trim()
