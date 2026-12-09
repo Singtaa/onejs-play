@@ -303,8 +303,8 @@ async function main() {
             const window = size ?? (script ? (await loadScript(script, root)).window : undefined)
             // A signal (Ctrl-C, or a harness giving up on a run) ends the run
             // through the same cleanup as a finish. The browser sits in its
-            // own process group on Mac and Linux, so an oj that simply died
-            // would leave it running.
+            // own process group on Mac and Linux; an oj that simply died is
+            // left to the browser's watcher (watchCaller), a second later.
             let signalled = null
             const interrupted = new Promise((resolve) => {
                 const on = (signal) => { signalled = signal; resolve() }

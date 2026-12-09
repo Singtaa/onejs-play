@@ -280,6 +280,7 @@ export async function launch({ headless = true, gpu = false, window = [960, 540]
     const child = spawn(binary, args, { stdio: ["ignore", "ignore", "pipe"], detached: process.platform !== "win32" })
     markOwner(profile, child.pid)
     endAtExit(child, profile)
+    watchCaller(child, profile)
     let stderr = ""
     child.stderr.on("data", (d) => { stderr += d })
 
@@ -440,6 +441,7 @@ const CONTEXT_CALLS = new Set(["Browser.grantPermissions", "Browser.resetPermiss
  */
 export async function discard(child, profile, closing = new Closing(), { known = null, end = endProcess, killWith = null, timeoutMs = CLOSE_MS } = {}) {
     atExit.delete(child)
+    unwatch(child)
     await closing.stepAsync("chrome", () => kill(child, profile, { known, end, killWith, timeoutMs }))
     await closing.stepAsync("profile", () => removeWithin(profile, timeoutMs))
 }
@@ -451,7 +453,7 @@ export async function discard(child, profile, closing = new Closing(), { known =
  * SIGINT and SIGTERM. A Node that exits any other way (a crash, a
  * process.exit, a library caller that never closes) ends what it still holds
  * here, at its exit; one killed outright (SIGKILL, a harness's timeout) can
- * run nothing, and the next launch's sweepOrphans ends what it left. On
+ * run nothing, and its browser's watcher (watchCaller) ends what it left. On
  * 2 Dec 2026 a browser left that way ran 16 hours on a Mac, and because it
  * was started from /Applications/Google Chrome.app, macOS took it for the
  * person's own Chrome: their Dock click went to a browser with no window, and
@@ -469,11 +471,51 @@ export function endAtExit(child, profile) {
     // An exit handler runs only synchronous code, and ending a process group is.
     process.on("exit", () => {
         for (const [c, p] of atExit) {
+            unwatch(c)
             endGroup(c.pid)
             try { fs.rmSync(p, { recursive: true, force: true }) } catch { /* swept by the next launch */ }
         }
         atExit.clear()
     })
+}
+
+/**
+ * What ends a browser when the process that launched it is gone, however it
+ * went: a SIGKILL, or a TERM it did not handle, runs no exit handler, and
+ * the browser's own process group is out of reach of anything sent to the
+ * caller's. On 9 Dec 2026 mac-slot stopped a pe-playtest sweep with TERM and
+ * then KILL, and its Chrome ran on for 28 minutes at 1.4 cores (Tachi
+ * 335379b0). So every launch starts a watcher of its own, a shell loop in a
+ * process group of its own too: while the caller lives it checks twice a
+ * second, it leaves quietly when the browser ends first, and when the caller
+ * has gone it kills the browser's group, waits up to 5 s for the browser to
+ * go, and removes the profile. A close stops it first (unwatch). Mac and
+ * Linux; on Windows the browser is not detached and sweepOrphans remains.
+ */
+const WATCH_SCRIPT = [
+    `caller=$1; browser=$2; profile=$3`,
+    `while kill -0 "$caller" 2>/dev/null; do kill -0 "$browser" 2>/dev/null || exit 0; sleep 0.5; done`,
+    `kill -KILL -"$browser" 2>/dev/null`,
+    `i=0; while kill -0 "$browser" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done`,
+    `rm -rf "$profile"`,
+].join("\n")
+const watchers = new Map()
+
+function watchCaller(child, profile) {
+    if (process.platform === "win32" || !child?.pid) return
+    try {
+        const watcher = spawn("/bin/sh", ["-c", WATCH_SCRIPT, "oj-chrome-watch", String(process.pid), String(child.pid), profile], { detached: true, stdio: "ignore" })
+        watcher.on("error", () => { watchers.delete(child) })
+        watcher.unref()
+        watchers.set(child, watcher)
+    } catch { /* no watcher: the exit handler and sweepOrphans remain, as before */ }
+}
+
+/** Stops `child`'s watcher, for a browser this process is ending itself. */
+function unwatch(child) {
+    const watcher = watchers.get(child)
+    watchers.delete(child)
+    try { watcher?.kill("SIGKILL") } catch { /* already gone */ }
 }
 
 /** Ends a browser and everything in its process group; on Windows, the browser itself. */
