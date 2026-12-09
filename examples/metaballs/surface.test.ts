@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { createSurface, polygonize, fieldAt, type Ball } from "./surface"
+import { createSurface, polygonize, fieldAt, chroma, type Ball } from "./surface"
 import { TRIANGLES } from "./table"
 
 const ONE: Ball[] = [{ x: 0, y: 0, z: 0, r: 1, color: [1, 0.5, 0] }]
@@ -74,5 +74,24 @@ describe("polygonize", () => {
             const left = s.positions[v * 3] < 0
             expect(s.colors[v * 3] > s.colors[v * 3 + 2]).toBe(left)
         }
+    })
+
+    it("keeps the join between gold and violet as vivid as they are, where a plain average is tan", () => {
+        const gold: [number, number, number] = [1, 0.85, 0.29], violet: [number, number, number] = [0.48, 0.33, 1]
+        const pair: Ball[] = [{ x: -0.55, y: 0, z: 0, r: 0.6, color: gold }, { x: 0.55, y: 0, z: 0, r: 0.6, color: violet }]
+        const s = createSurface()
+        polygonize(s, pair, 32, 4, 1, false)
+        // The vertices round the waist, where the two weigh about the same.
+        let waist = 0, dull = 0
+        for (let v = 0; v < s.vertices; v++) {
+            if (Math.abs(s.positions[v * 3]) > 0.06) continue
+            waist++
+            if (chroma(s.colors[v * 3], s.colors[v * 3 + 1], s.colors[v * 3 + 2]) < 0.5) dull++
+        }
+        expect(waist).toBeGreaterThan(20)
+        expect(dull).toBe(0)
+        // What the plain average would have been there.
+        const mean = gold.map((c, i) => (c + violet[i]) / 2)
+        expect(chroma(mean[0], mean[1], mean[2])).toBeLessThan(0.3)
     })
 })

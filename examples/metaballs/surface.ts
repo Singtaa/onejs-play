@@ -160,11 +160,16 @@ function flatNormal(P: Float32Array, N: Float32Array, v: number): void {
  * A vertex's colour, each ball's weighted by how much of the field it gives
  * there, and, unless facets, its normal: the field falls away outward, so
  * the normal is the gradient turned round.
+ *
+ * Averaging two colours far apart in hue lands near grey (gold and violet
+ * make tan), so the average is pushed back out from grey until it is as
+ * vivid as the colours it came from, weighted the same way: a join between
+ * two bright colours is a third bright colour.
  */
 function shade(balls: readonly Ball[], P: Float32Array, N: Float32Array, C: Float32Array, v: number, smooth: boolean): void {
     const o = v * 3
     const x = P[o], y = P[o + 1], z = P[o + 2]
-    let gx = 0, gy = 0, gz = 0, r = 0, g = 0, b = 0, w = 0
+    let gx = 0, gy = 0, gz = 0, r = 0, g = 0, b = 0, w = 0, vivid = 0
     for (let i = 0; i < balls.length; i++) {
         const ball = balls[i]
         const dx = x - ball.x, dy = y - ball.y, dz = z - ball.z
@@ -174,10 +179,22 @@ function shade(balls: readonly Ball[], P: Float32Array, N: Float32Array, C: Floa
         gx += s * dx; gy += s * dy; gz += s * dz
         const f2 = f * f * f
         r += ball.color[0] * f2; g += ball.color[1] * f2; b += ball.color[2] * f2; w += f2
+        vivid += chroma(ball.color[0], ball.color[1], ball.color[2]) * f2
     }
     if (smooth) {
         const l = Math.hypot(gx, gy, gz) || 1
         N[o] = gx / l; N[o + 1] = gy / l; N[o + 2] = gz / l
     }
-    C[o] = r / w; C[o + 1] = g / w; C[o + 2] = b / w
+    r /= w; g /= w; b /= w
+    const have = chroma(r, g, b)
+    if (have > 1e-4) {
+        const grey = (r + g + b) / 3, k = (vivid / w) / have
+        r = grey + (r - grey) * k; g = grey + (g - grey) * k; b = grey + (b - grey) * k
+    }
+    C[o] = Math.min(1, Math.max(0, r)); C[o + 1] = Math.min(1, Math.max(0, g)); C[o + 2] = Math.min(1, Math.max(0, b))
+}
+
+/** How far a colour is from grey: its largest channel less its smallest. */
+export function chroma(r: number, g: number, b: number): number {
+    return Math.max(r, g, b) - Math.min(r, g, b)
 }
