@@ -28,7 +28,7 @@ export function Panel({ narrow, children }: { narrow: boolean, children: ReactNo
     )
 }
 
-export function Dial({ name, value, low, high, step, digits, onChange }: {
+export function Dial({ name, value, low, high, step, digits, onChange, children }: {
     name: string
     value: number
     low: number
@@ -36,6 +36,8 @@ export function Dial({ name, value, low, high, step, digits, onChange }: {
     step?: number
     digits: number
     onChange: (v: number) => void
+    /** Anything that shares the row, after the readout. */
+    children?: ReactNode
 }) {
     const snap = (v: number) => step ? Math.round(v / step) * step : v
     return (
@@ -47,6 +49,7 @@ export function Dial({ name, value, low, high, step, digits, onChange }: {
             <Text style={{ color: INK, width: READOUT, marginLeft: 12, fontSize: 13, unityTextAlign: "middle-right", whiteSpace: "nowrap" }}>
                 {value.toFixed(digits)}
             </Text>
+            {children}
         </View>
     )
 }

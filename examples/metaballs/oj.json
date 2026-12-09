@@ -1,0 +1,10 @@
+{
+    "schema": 1,
+    "runtime": "1.12",
+    "name": "Metaballs",
+    "author": "singtaa",
+    "description": "Glossy blobs that melt into each other, remeshed by marching cubes every frame.",
+    "entry": "index.tsx",
+    "tags": ["3d", "visual"],
+    "controls": ["pointer", "touch"]
+}

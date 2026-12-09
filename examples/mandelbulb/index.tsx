@@ -2,11 +2,22 @@
 // through a distance estimate. mandelbulb.sl is the whole picture; this file
 // turns the camera, holds the values a visitor plays with, and decides how many
 // pixels the GPU can afford (governor.ts).
+//
+// The shape: Daniel White and Paul Nylander, 2009. The marching: John C. Hart,
+// "Sphere tracing", The Visual Computer 12 (1996). The distance estimate and
+// the orbit-trap colours: Inigo Quilez, iquilezles.org/articles/mandelbulb
 import { useRef, useState } from "react"
 import { View, Text, ShaderProgram, mount, useFrame, useOrbit, useStage } from "oj"
 import bulb from "./mandelbulb.sl"
 import { createGovernor, stepGovernor, smoothFps } from "./governor"
 import { Panel, Dial, Swatches, Pill, Title, FAINT } from "./panel"
+
+// The numbers to play with first.
+const POWER = 8            // the exponent: 2 is a lumpy ball, 8 the classic bulb
+const DETAIL = 8           // iterations per point: fewer smooths it, more carves it
+const GLOW = 0.9           // the halo round its edge
+const SPIN = 9             // degrees a second it turns until you drag it
+const BREATHE = 1.2        // how far the power sways either side while breathing
 
 interface Palette { deep: string, warm: string, cool: string, sky: string }
 
@@ -28,15 +39,15 @@ function hex(c: string): [number, number, number, number] {
 function Mandelbulb() {
     const stage = useStage()
     const narrow = stage.width < 640
-    const orbit = useOrbit({ distance: narrow ? 3.8 : 3.4, pitch: 22, yaw: 30, idleSpin: 9, distanceRange: [1.6, 6] })
+    const orbit = useOrbit({ distance: narrow ? 3.8 : 3.4, pitch: 22, yaw: 30, idleSpin: SPIN, distanceRange: [1.6, 6] })
     // The lens is set by height, so a tall screen would crop the bulb's sides:
     // there it widens until the bulb fits across.
     const aspect = stage.width / stage.height
     const lens = aspect < 1 ? LENS * Math.max(0.45, aspect * 1.18) : LENS
 
-    const [power, setPower] = useState(8)
-    const [detail, setDetail] = useState(8)
-    const [glow, setGlow] = useState(0.9)
+    const [power, setPower] = useState(POWER)
+    const [detail, setDetail] = useState(DETAIL)
+    const [glow, setGlow] = useState(GLOW)
     const [palette, setPalette] = useState(0)
     const [breathe, setBreathe] = useState(true)
 
@@ -55,7 +66,7 @@ function Mandelbulb() {
         if (rounded !== shownFps) setShownFps(rounded)
         if (breathe) {
             phase.current += dt
-            setSway(Math.sin(phase.current * 0.45) * 1.2)
+            setSway(Math.sin(phase.current * 0.45) * BREATHE)
         }
     })
 
