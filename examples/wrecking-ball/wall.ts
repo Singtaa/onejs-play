@@ -32,12 +32,15 @@ export function layWall(columns: number, rows: number, length: number, height: n
 
 /**
  * The ball's place on a pendulum `seconds` after it is let go from `amplitude`
- * degrees out behind the wall (+z), swinging toward the camera. Small-angle
- * motion, theta = A cos(sqrt(g / L) t): the period follows gravity, as it should.
+ * degrees out behind the wall, swinging through it toward the camera. The
+ * plane it swings in is turned `yaw` degrees from straight through the wall
+ * (+z), so it comes in at a slant. Small-angle motion, theta = A cos(sqrt(g / L) t):
+ * the period follows gravity, as it should.
  */
-export function swing(pivot: Vec3, length: number, amplitude: number, gravity: number, seconds: number): Vec3 {
+export function swing(pivot: Vec3, length: number, amplitude: number, gravity: number, seconds: number, yaw = 0): Vec3 {
     const theta = (amplitude * Math.PI / 180) * Math.cos(Math.sqrt(gravity / length) * seconds)
-    return [pivot[0], pivot[1] - length * Math.cos(theta), pivot[2] + length * Math.sin(theta)]
+    const out = length * Math.sin(theta), turn = yaw * Math.PI / 180
+    return [pivot[0] + out * Math.sin(turn), pivot[1] - length * Math.cos(theta), pivot[2] + out * Math.cos(turn)]
 }
 
 /** Seconds for the ball to come back where it was let go. */
@@ -48,15 +51,27 @@ export function period(length: number, gravity: number): number {
 /** Six numbers a body a frame: x, y, z, yaw, pitch, roll. */
 export const POSE = 6
 
-/** Every frame's poses, kept to be played back in reverse. */
+/** Every frame's poses, and the moment each was taken, kept to be played back in reverse. */
 export class Recording {
     readonly frames: Float32Array[] = []
+    readonly times: number[] = []
     constructor(readonly bodies: number) {}
 
-    add(read: (i: number, out: Float32Array, at: number) => void): void {
+    add(read: (i: number, out: Float32Array, at: number) => void, time: number): void {
         const f = new Float32Array(this.bodies * POSE)
         for (let i = 0; i < this.bodies; i++) read(i, f, i * POSE)
         this.frames.push(f)
+        this.times.push(time)
+    }
+
+    /** The moment of the frame `at(back)` returns. */
+    timeAt(back: number): number {
+        return this.times[Math.max(0, this.times.length - 1 - Math.floor(back))] ?? 0
+    }
+
+    clear(): void {
+        this.frames.length = 0
+        this.times.length = 0
     }
 
     /** The frame `back` frames before the last, held at the first. */

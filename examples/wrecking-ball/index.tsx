@@ -10,10 +10,12 @@
 // played back in reverse, and the world is put back from a snapshot.
 
 import { useEffect, useRef, useState } from "react"
-import { View, Text, mount, useFrame, useOrbit, useScene, useStage, useWorld, type Actor, type Body, type MeshModel, type Scene, type World } from "oj"
+import { View, Text, fx, mount, useFrame, useOrbit, useScene, useStage, useWorld, type Actor, type Body, type MeshModel, type Scene, type World } from "oj"
 import { box, ball } from "./shapes"
 import { layWall, swing, period, Recording, POSE, type Vec3 } from "./wall"
 import { Panel, Dial, Title, FAINT } from "./panel"
+import { ground, distance, rubble } from "./site"
+import { emit, createDiscs, fill, facing, type Puff } from "./dust"
 
 // The numbers to play with first.
 const GRAVITY = 9.81        // metres per second squared
@@ -23,11 +25,17 @@ const ROWS = 10             // courses of bricks
 const COLUMNS = 12          // bricks along a course
 const BRICK: Vec3 = [0.6, 0.3, 0.3]   // length, height, depth
 const CHAIN = 7.5           // metres from the pivot to the ball's centre
+const SLANT = -42           // degrees the swing comes in off square to the wall
 const SMASH = 5.5           // seconds the wall falls for before it rewinds
 const REWIND = 2.5          // how many times faster than it fell
+const DUST = 260            // most puffs and chips alive at once
+const MORTAR = 0.025        // metres of joint between bricks
 const BRICK_COLORS = ["#b4553b", "#a24a34", "#c0664a", "#94432f", "#b85f45"]
 
 const PIVOT: Vec3 = [0, CHAIN + 1.6, 0]
+
+// A shade over the top of the sky, so the title reads against a bright horizon.
+const shade = fx.canvas(4, 128)
 
 interface Rig {
     bricks: Body[]
@@ -54,9 +62,10 @@ function build(world: World, scene: Scene, models: Models, o: { radius: number, 
         actors.push(actor)
         bricks.push(world.box({ at: b.at, size: [b.width, BRICK[1], BRICK[2]], dynamic: true, friction: 0.7, actor }))
     })
-    // Started so the ball meets the wall a little under a second in.
-    const swingFrom = period(CHAIN, o.gravity) / 4 - 0.85
-    const at = swing(PIVOT, CHAIN, o.swing, o.gravity, swingFrom)
+    // Started high and to one side, clear of the wall, so the first frame
+    // shows ball, chain and wall; it meets the wall about a second in.
+    const swingFrom = period(CHAIN, o.gravity) / 4 - 1.25
+    const at = swing(PIVOT, CHAIN, o.swing, o.gravity, swingFrom, SLANT)
     const ballActor = scene.spawn(models.ball, { scale: o.radius })
     const body = world.sphere({ at, radius: o.radius, kinematic: true, actor: ballActor })
     const chain = scene.spawn(models.chain)
@@ -71,11 +80,12 @@ function teardown(r: Rig) {
     r.chain.destroy()
 }
 
-/** The chain from the pivot to the ball: a thin bar at their midpoint, turned along the line between. */
+/** The chain from the pivot to the ball: a thin bar at their midpoint, tipped along the line between in the swing's plane. */
 function hang(chain: Actor, at: Readonly<Vec3>) {
-    const dy = PIVOT[1] - at[1], dz = at[2] - PIVOT[2]
-    chain.position = [PIVOT[0], (PIVOT[1] + at[1]) / 2, (PIVOT[2] + at[2]) / 2]
-    chain.rotation = { pitch: -Math.atan2(dz, dy) * 180 / Math.PI }
+    const turn = SLANT * Math.PI / 180
+    const out = (at[0] - PIVOT[0]) * Math.sin(turn) + (at[2] - PIVOT[2]) * Math.cos(turn)
+    chain.position = [(PIVOT[0] + at[0]) / 2, (PIVOT[1] + at[1]) / 2, (PIVOT[2] + at[2]) / 2]
+    chain.rotation = { yaw: SLANT, pitch: -Math.atan2(out, PIVOT[1] - at[1]) * 180 / Math.PI }
 }
 
 interface Models {
@@ -102,15 +112,17 @@ function WreckingBall() {
     const narrow = stage.width < 640
     const scene = useScene({
         camera: { fov: narrow ? 58 : 40 },
-        sky: { top: "#0d1528", horizon: "#6d89b0", bottom: "#2a2f38" },
+        // Late afternoon: a deep blue overhead fading to a warm haze, which the
+        // fog matches so the ground melts into the sky with no hard edge.
+        sky: { top: "#16284a", horizon: "#e9b48a", bottom: "#c98f6c", sun: { size: 1.2, glow: 0.5 } },
         reflections: "sky",
-        sun: { direction: [0.55, -0.6, 0.5], color: "#ffe2bf", intensity: 1.5 },
-        ambient: { sky: "#9fb6dd", ground: "#5a524a", intensity: 0.85 },
-        fog: { color: "#5d7699", near: 25, far: 80 },
+        sun: { direction: [0.8, -0.38, 0.46], color: "#ffcf9a", intensity: 1.9 },
+        ambient: { sky: "#9fb3d6", ground: "#8a6a4e", intensity: 0.75 },
     })
     const world = useWorld()
     const orbit = useOrbit({
-        target: [0, 1.7, 0], distance: narrow ? 17 : 11.5, yaw: 34, pitch: 10,
+        // A narrow screen looks at the wall more squarely, so the ball raised off to one side stays in frame.
+        target: [0, 1.7, 0], distance: narrow ? 18 : 11.5, yaw: narrow ? -4 : 34, pitch: 10,
         pitchRange: [2, 45], distanceRange: [7, 26], camera: scene,
     })
 
@@ -122,6 +134,7 @@ function WreckingBall() {
     const [count, setCount] = useState(0)
     const [moved, setMoved] = useState(0)
 
+    const scrim = fx.useTexture(shade, () => shade.gradient([{ color: [0.03, 0.04, 0.08, 0.6], at: 0 }, { color: [0.03, 0.04, 0.08, 0], at: 1 }], "down"))
     const models = useRef<Models | null>(null)
     const rig = useRef<Rig | null>(null)
     const recording = useRef<Recording | null>(null)
@@ -129,19 +142,36 @@ function WreckingBall() {
     const back = useRef(0)
     const shown = useRef<Phase>("smash")
     const movedRef = useRef(0)
+    const floor = useRef<Body | null>(null)
+    const puffs = useRef<Puff[]>([])
+    const discs = useRef(createDiscs(DUST))
+    const dust = useRef<MeshModel | null>(null)
 
     useEffect(() => {
         if (!scene || !world) return
         const steel = ball(1, 28)
         models.current = {
-            brick: scene.mesh({ ...box(BRICK[0], BRICK[1], BRICK[2]), roughness: 0.85 }),
-            half: scene.mesh({ ...box(BRICK[0] / 2, BRICK[1], BRICK[2]), roughness: 0.85 }),
-            ball: scene.mesh({ ...steel, color: "#3b3f46", metallic: 1, roughness: 0.28 }),
+            // A little smaller than the bodies, so the joints between them read as mortar.
+            brick: scene.mesh({ ...box(BRICK[0] - MORTAR, BRICK[1] - MORTAR, BRICK[2] - MORTAR / 2), roughness: 0.85 }),
+            half: scene.mesh({ ...box(BRICK[0] / 2 - MORTAR, BRICK[1] - MORTAR, BRICK[2] - MORTAR / 2), roughness: 0.85 }),
+            // Steel light enough to show the sky round its rim and the sun in it.
+            ball: scene.mesh({ ...steel, color: "#5f646d", metallic: 1, roughness: 0.24 }),
             chain: scene.mesh({ ...box(0.07, CHAIN - 0.2, 0.07), color: "#2a2c30", metallic: 1, roughness: 0.5 }),
         }
-        // The ground: static, its top at y = 0.
-        const ground = scene.mesh({ ...box(60, 1, 60), color: "#5b6069", roughness: 0.95 })
-        world.box({ at: [0, -0.5, 0], size: [60, 1, 60], friction: 0.8, actor: scene.spawn(ground) })
+        // The site: packed dirt, a concrete slab the wall stands on, and old rubble.
+        // One static box under it all is the ground the bricks land on.
+        floor.current = world.box({ at: [0, -0.5, 0], size: [120, 1, 120], friction: 0.8 })
+        const d = discs.current
+        dust.current = scene.mesh({ positions: d.positions, colors: d.colors, indices: d.indices, twoSided: true, blend: "alpha", unlit: true })
+        scene.spawn(dust.current, { castShadows: false, receiveShadows: false })
+        scene.spawn(scene.mesh({ ...ground(100, 100, [0.47, 0.36, 0.26]), roughness: 1 }))
+        scene.spawn(scene.mesh({ ...distance(48, [0.4, 0.31, 0.23], [0.91, 0.71, 0.54]), roughness: 1 }))
+        const slab = scene.mesh({ ...box(10, 0.12, 5), color: "#8b867e", roughness: 0.9 })
+        scene.spawn(slab, { position: [0, -0.055, 0.6] })
+        const stone = scene.mesh({ ...box(0.34, 0.16, 0.22), color: "#8f8a82", roughness: 0.95 })
+        const shard = scene.mesh({ ...box(0.28, 0.14, 0.14), color: "#8e4a35", roughness: 0.9 })
+        scene.scatter(stone, rubble(70, 6, 16, 3))
+        scene.scatter(shard, rubble(50, 6, 14, 5))
     }, [scene, world])
 
     // Any change lays the wall again and starts the swing over.
@@ -155,7 +185,23 @@ function WreckingBall() {
         clock.current = 0
         back.current = 0
         hang(r.chain, r.ball.position)
-        return () => teardown(r)
+        puffs.current = []
+        // Dust where the ball strikes, and a little where a brick lands hard.
+        let seed = 0
+        const smashing = () => clock.current >= 0 && clock.current < SMASH
+        const offs = [r.ball.onTouch((_, c) => {
+            if (!smashing()) return
+            const v = r.ball.velocity, l = Math.hypot(v[0], v[2]) || 1
+            emit(puffs.current, DUST, c.point ?? r.ball.position, [v[0] / l, 0, v[2] / l], Math.max(c.speed, 4), clock.current, 4, 2, ++seed)
+        })]
+        for (const b of r.bricks) offs.push(b.onTouch((other, c) => {
+            if (!smashing() || other !== floor.current || c.speed < 2.5) return
+            emit(puffs.current, DUST, c.point ?? b.position, [0, 0, 0], c.speed, clock.current, 1, 0, ++seed)
+        }))
+        return () => {
+            for (const off of offs) off()
+            teardown(r)
+        }
     }, [scene, world, gravity, radius, amplitude, rows])
 
     useFrame((dt) => {
@@ -166,7 +212,7 @@ function WreckingBall() {
         if (clock.current < SMASH) {
             next = "smash"
             clock.current += dt
-            const at = swing(PIVOT, CHAIN, amplitude, gravity, r.swingFrom + clock.current)
+            const at = swing(PIVOT, CHAIN, amplitude, gravity, r.swingFrom + clock.current, SLANT)
             r.ball.position = at
             hang(r.chain, at)
             rec.add((i, out, o) => {
@@ -174,7 +220,7 @@ function WreckingBall() {
                 const p = b.position, q = b.rotation
                 out[o] = p[0]; out[o + 1] = p[1]; out[o + 2] = p[2]
                 out[o + 3] = q.yaw; out[o + 4] = q.pitch; out[o + 5] = q.roll
-            })
+            }, clock.current)
             if (clock.current >= SMASH) {
                 // From here the actors move from the recording, not their bodies.
                 for (const b of r.bricks) b.actor = null
@@ -198,7 +244,8 @@ function WreckingBall() {
                 r.bricks.forEach((b, i) => { b.actor = r.actors[i]! })
                 r.ball.actor = r.ballActor
                 clock.current = -0.6
-                rec.frames.length = 0
+                rec.clear()
+                puffs.current = []
                 next = "rest"
             }
         } else {
@@ -208,6 +255,13 @@ function WreckingBall() {
             // A breath with the wall whole before the next swing.
             clock.current = Math.min(0, clock.current + dt)
             if (clock.current < 0) next = "rest"
+        }
+        // The dust at the moment on screen, so it settles back into the hit as the wall rewinds.
+        if (dust.current) {
+            const now = next === "rewind" ? rec.timeAt(back.current) : clock.current
+            const { right, up } = facing(orbit.eye, orbit.target)
+            fill(discs.current, puffs.current, now, right, up)
+            dust.current.set({ positions: discs.current.positions, colors: discs.current.colors })
         }
         // Measured from what is on screen: the bodies, or the frame played back.
         const f = next === "rewind" ? rec.at(back.current) : null
@@ -226,6 +280,7 @@ function WreckingBall() {
     return (
         <View style={{ flexGrow: 1 }}>
             <View {...orbit.bind} style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} />
+            <View pickingMode="Ignore" style={{ position: "absolute", left: 0, top: 0, right: 0, height: narrow ? 150 : 170, backgroundImage: scrim }} />
             <Title name="Wrecking Ball" line="Rigid bodies, then the same seconds backwards" hint={narrow ? "Drag to look around" : `Drag to look around. ${status}`} narrow={narrow} />
             <Panel narrow={narrow} strip={!narrow}>
                 <Dial name="gravity" value={gravity} low={1} high={20} digits={1} onChange={setGravity} />

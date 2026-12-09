@@ -60,15 +60,28 @@ describe("the wall", () => {
         expect(whole[2]).toBeCloseTo(start[2])
     })
 
+    it("swings in a plane turned by its yaw, the same distance out", () => {
+        const pivot: [number, number, number] = [0, 7, 0]
+        const straight = swing(pivot, 6, 50, 9.81, 0)
+        const slant = swing(pivot, 6, 50, 9.81, 0, 40)
+        expect(slant[1]).toBeCloseTo(straight[1])
+        expect(Math.hypot(slant[0], slant[2])).toBeCloseTo(straight[2])
+        expect(slant[0]).toBeCloseTo(straight[2] * Math.sin(40 * Math.PI / 180))
+    })
+
     it("swings slower under weaker gravity", () => {
         expect(period(6, 2)).toBeGreaterThan(period(6, 9.81) * 2)
     })
 
     it("plays a recording back from its last frame to its first, and holds there", () => {
         const rec = new Recording(2)
-        for (let f = 0; f < 5; f++) rec.add((i, out, at) => { out[at] = f * 10 + i })
+        for (let f = 0; f < 5; f++) rec.add((i, out, at) => { out[at] = f * 10 + i }, f / 10)
         expect(rec.at(0)![0]).toBe(40)
         expect(rec.at(2.5)![POSE]).toBe(21)
         expect(rec.at(99)![0]).toBe(0)
+        expect(rec.timeAt(2.5)).toBeCloseTo(0.2)
+        rec.clear()
+        expect(rec.length).toBe(0)
+        expect(rec.at(0)).toBeNull()
     })
 })
