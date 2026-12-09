@@ -22,8 +22,9 @@ export function Panel({ narrow, strip, children }: { narrow: boolean, strip?: bo
                 backgroundColor: "#0a0b10c8",
                 borderWidth: 1, borderColor: "#ffffff14",
             }}>
-                {Children.map(children, (child, i) => (
-                    <View style={{ flexGrow: 1, flexBasis: 0, marginLeft: i === 0 ? 0 : 22 }}>{child}</View>
+                {/* toArray, not map: an empty child such as {narrow && ...} would take a column. */}
+                {Children.toArray(children).map((child, i) => (
+                    <View key={i} style={{ flexGrow: 1, flexBasis: 0, marginLeft: i === 0 ? 0 : 22 }}>{child}</View>
                 ))}
             </View>
         )
