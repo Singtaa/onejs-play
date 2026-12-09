@@ -18,5 +18,13 @@
     "/@learn/metaballs": {
         "sid": "o8y8cv6vopm7",
         "cover": "c2524eab93a7ccef42eac9aaff7c7b346278202562bf243d320af2ed62c94ff1"
+    },
+    "/@learn/shader-101": {
+        "sid": "q8t7457qm5wx",
+        "cover": "ce0f7f346c4fa0ed1ae0e374dec2e063a41c9ddaaaf74e84a0ea6e99c07d9c18"
+    },
+    "/@learn/physics-101": {
+        "sid": "z19iv650yx2x",
+        "cover": "509f0820257e65531ca18b4ba6c4a6149a3d122f8d989da5b52295ce1d5eb90e"
     }
 }
