@@ -9,7 +9,7 @@
 import { useRef, useState } from "react"
 import { View, Text, ShaderProgram, mount, useFrame, useOrbit, useStage } from "oj"
 import cornell from "./cornell.sl"
-import { LADDER, createBudget, stepBudget, topRung } from "./budget"
+import { SCALES, createBudget, stepBudget } from "./budget"
 import { Panel, Dial, Title, FAINT } from "./panel"
 
 // The numbers to play with first.
@@ -41,35 +41,35 @@ function CornellBox() {
     const [bounces, setBounces] = useState(BOUNCES)
 
     const budget = useRef(createBudget())
-    const [rung, setRung] = useState(budget.current.rung)
-    // Frames folded into the picture since it last started again. State, so
-    // the program is told every frame.
-    const [frames, setFrames] = useState(0)
+    const [, setBudgetChanged] = useState(0)
+    // Paths a pixel folded into the picture since it last started again.
+    // State, so the program is told every frame.
+    const [samples, setSamples] = useState(0)
     const last = useRef("")
 
     // Keep the camera in front of the open side of the box.
     if (orbit.yaw > 35 && orbit.yaw < 180) orbit.yaw = 35
     if (orbit.yaw < 325 && orbit.yaw >= 180) orbit.yaw = 325
 
-    const { scale, spp } = LADDER[rung]
+    const scale = SCALES[budget.current.scale]
+    const spp = budget.current.paths
     const key = [light, warmth, ior, roughness, bounces, ...orbit.eye, scale].join(" ")
 
     useFrame((dt) => {
         if (key !== last.current) {
             last.current = key
-            setFrames(0)
+            setSamples(0)
         } else {
-            setFrames((f) => f + 1)
+            setSamples((n) => n + spp)
         }
-        const next = stepBudget(budget.current, dt, topRung(stage.pixelRatio))
-        if (next !== null) setRung(next)
+        if (stepBudget(budget.current, dt)) setBudgetChanged((n) => n + 1)
     })
 
     return (
         <View style={{ flexGrow: 1, backgroundColor: "#000000" }}>
             <View {...orbit.bind} style={{ position: "absolute", left: 0, top, right: 0, bottom }}>
                 <ShaderProgram program={cornell} pixelRatio={scale}
-                    uniforms={{ eye: orbit.eye, target: orbit.target, lens, samples: frames, spp, bounces, lightSize: light, warmth, ior, roughness }}
+                    uniforms={{ eye: orbit.eye, target: orbit.target, lens, samples, spp, bounces, lightSize: light, warmth, ior, roughness }}
                     style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} />
             </View>
             <Title name="Cornell Box" line="Path traced, refining every frame" hint="Drag to look around" narrow={narrow} />
@@ -80,7 +80,7 @@ function CornellBox() {
                 <Dial name="metal" value={roughness} low={0} high={1} digits={2} onChange={setRoughness} />
                 <Dial name="bounces" value={bounces} low={1} high={10} step={1} digits={0} onChange={setBounces} />
                 <Text style={{ color: FAINT, fontSize: 11, marginTop: 10 }}>
-                    {`${(Math.floor(frames * spp / 10) * 10).toLocaleString("en-US")} samples a pixel, ${spp} a frame at ${scale} pixels a point`}
+                    {`${(Math.floor(samples / 10) * 10).toLocaleString("en-US")} samples a pixel, ${spp} a frame at ${scale} pixels a point`}
                 </Text>
             </Panel>
         </View>

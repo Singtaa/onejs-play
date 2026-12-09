@@ -47,9 +47,15 @@ export default async function (cart) {
         await refined(`the picture to refine before ${m.name}`)
         const before = await samples()
         const end = m.to === 1 ? s.x + s.w + 40 : s.x - 40
+        // The count is watched through the drag: a fast GPU adds hundreds of
+        // samples a second, so a read after it could miss the restart.
+        let lowest = Infinity
+        let watching = true
+        const watch = (async () => { while (watching) lowest = Math.min(lowest, await samples()) })()
         await cart.drag(s.x + s.w * m.at, s.y, end, s.y)
-        // First, while a fast GPU has had little time to count back up.
-        await cart.until(async () => (await samples()) < before, { what: `${m.name} to start the picture again (from ${before} samples)` })
+        await cart.until(async () => lowest < before, { what: `${m.name} to start the picture again (from ${before} samples)` })
+        watching = false
+        await watch
         await cart.until(async () => (await read()).includes(m.reads), { what: `${m.name} to read ${m.reads}` })
     }
     await refined("the picture to refine after the last change")

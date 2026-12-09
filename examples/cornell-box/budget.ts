@@ -1,39 +1,27 @@
 // How much work a frame can afford, found by watching the frame time.
 //
-// A path tracer's cost is pixels times samples. Each rung of the ladder is one
-// such pair, cheapest first; the cart climbs while frames keep up and steps
-// down when they do not. A rung that once fell behind becomes the ceiling, so
-// it settles instead of see-sawing, until frames have kept up for a while and
-// it tries one rung higher again. Changing the pixel count clears the
-// picture, so the ladder only moves between rungs with a pause between.
+// A path tracer's cost is pixels times paths. More paths a frame only make
+// the picture settle sooner, so that is the number that moves: up while frames
+// keep up, down when they do not, without disturbing the picture. A path count
+// that once fell behind becomes the ceiling, until frames have kept up for a
+// while and it tries one higher again. Pixels drop only when a single path a
+// frame is still too slow, since a new pixel count starts the picture again.
 
-export interface Rung {
-    /** Pixels a layout point, as ShaderProgram's pixelRatio takes it. */
-    scale: number
-    /** Paths a pixel each frame. */
-    spp: number
-}
-
-export const LADDER: readonly Rung[] = [
-    { scale: 0.4, spp: 1 },
-    { scale: 0.55, spp: 1 },
-    { scale: 0.75, spp: 1 },
-    { scale: 1, spp: 1 },
-    { scale: 1, spp: 2 },
-    { scale: 1.5, spp: 2 },
-    { scale: 2, spp: 2 },
-    { scale: 2, spp: 4 },
-]
+/** Pixels a layout point, as ShaderProgram's pixelRatio takes it, best first. */
+export const SCALES = [1, 0.75, 0.55, 0.4]
+export const MAX_PATHS = 8
 
 /** Seconds of frames averaged before each decision. */
-const WINDOW = 0.75
+const WINDOW = 0.3
 const SLOW = 1 / 45
 const FAST = 1 / 57
 /** Seconds of steady frames at the ceiling before trying above it again. */
-const RETRY = 8
+const RETRY = 6
 
 export interface Budget {
-    rung: number
+    /** Index into SCALES. */
+    scale: number
+    paths: number
     ceiling: number
     steady: number
     sum: number
@@ -41,46 +29,47 @@ export interface Budget {
     warmup: number
 }
 
-/** Starts at the cheapest rung: a slow phone's first frame must not take seconds. */
-export function createBudget(rung = 0, warmup = 0.3): Budget {
-    return { rung, ceiling: LADDER.length - 1, steady: 0, sum: 0, frames: 0, warmup }
+export function createBudget(warmup = 0.3): Budget {
+    return { scale: 0, paths: 1, ceiling: MAX_PATHS, steady: 0, sum: 0, frames: 0, warmup }
 }
 
-/** The highest rung whose scale the screen can show: no point drawing past its own pixels. */
-export function topRung(pixelRatio: number): number {
-    let top = 0
-    LADDER.forEach((r, i) => { if (r.scale <= Math.max(1, pixelRatio)) top = i })
-    return top
-}
-
-/** Feeds one frame; answers the new rung when it should change, or null. */
-export function stepBudget(b: Budget, dt: number, top: number): number | null {
+/** Feeds one frame; answers true when the budget changed. */
+export function stepBudget(b: Budget, dt: number): boolean {
     if (b.warmup > 0) {
         b.warmup -= dt
-        return null
+        return false
     }
     b.sum += dt
     b.frames++
-    if (b.sum < WINDOW) return null
+    if (b.sum < WINDOW) return false
     const mean = b.sum / b.frames
     b.sum = 0
     b.frames = 0
-    let next = b.rung
-    if (mean > SLOW && b.rung > 0) {
-        b.ceiling = b.rung - 1
+    if (mean > SLOW) {
         b.steady = 0
-        next = b.rung - 1
-    } else if (mean < FAST) {
+        if (b.paths > 1) {
+            b.paths--
+            b.ceiling = b.paths
+            return true
+        }
+        if (b.scale < SCALES.length - 1) {
+            b.scale++
+            // A new pixel count takes a moment to settle before it is judged.
+            b.warmup = 0.3
+            return true
+        }
+        return false
+    }
+    if (mean < FAST) {
         b.steady += WINDOW
-        if (b.steady >= RETRY && b.ceiling < LADDER.length - 1) {
+        if (b.steady >= RETRY && b.ceiling < MAX_PATHS) {
             b.ceiling++
             b.steady = 0
         }
-        if (b.rung < Math.min(top, b.ceiling)) next = b.rung + 1
+        if (b.paths < b.ceiling) {
+            b.paths++
+            return true
+        }
     }
-    if (next === b.rung) return null
-    b.rung = next
-    // Give the new rung a moment before judging it.
-    b.warmup = 0.5
-    return next
+    return false
 }

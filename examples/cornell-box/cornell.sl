@@ -13,6 +13,7 @@
 uniform float3 eye = float3(0, 1, -3.7);
 uniform float3 target = float3(0, 1, 0);
 uniform float lens = 1.37;
+// Paths a pixel already in the picture, and how many this frame adds.
 uniform float samples = 0;
 [Range(1, 8, 1)] uniform int spp = 1;
 [Range(1, 10, 1)] uniform int bounces = 5;
@@ -295,11 +296,15 @@ float4 main() {
                 }
             }
         }
-        total += min(seen, float3(6, 6, 6));
+        // A rare path that finds the lamp through the glass is a bright speck
+        // for many frames; capping it costs a little of the caustic's glow.
+        total += min(seen, float3(3, 3, 3));
     }
 
     float3 sample = total / float(spp);
-    float count = min(samples, float(frame));
+    // Every path weighs the same, however many arrived in this frame.
+    float weight = float(spp) / (samples + float(spp));
+    if (frame == 0) weight = 1;
     float3 before = tex2D(previous, uv).rgb;
-    return float4(lerp(before, sample, 1 / (count + 1)), 1);
+    return float4(lerp(before, sample, weight), 1);
 }
