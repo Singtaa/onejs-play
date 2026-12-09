@@ -45,11 +45,6 @@ describe("fitDistance", () => {
         }
     })
 
-    it("passes over points lower than it is told to frame", () => {
-        expect(fitDistance([0, 1, 0, 0, -5, 0], 2, 1, [0, 0, 0], FRONT, 0, -2)).toBeCloseTo(1 / Math.tan(30 * RAD))
-        expect(fitDistance([0, 1, 0, 0, -5, 0], 2, 1, [0, 0, 0], FRONT, 0)).toBeCloseTo(5 / Math.tan(30 * RAD))
-    })
-
     it("never comes closer than it is told", () => {
         expect(fitDistance([0, 0.01, 0], 1, 1, [0, 0, 0], FRONT, 4)).toBe(4)
     })

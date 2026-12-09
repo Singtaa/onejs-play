@@ -25,10 +25,9 @@ const RAD = Math.PI / 180
 
 /**
  * The distance from `target` that frames points `positions` (x, y, z each),
- * reading every `stride`th of the first `count` and passing over any lower
- * than `lowest`, or `least` when that is more.
+ * reading every `stride`th of the first `count`, or `least` when that is more.
  */
-export function fitDistance(positions: ArrayLike<number>, count: number, stride: number, target: Vec3, view: View, least: number, lowest = -Infinity): number {
+export function fitDistance(positions: ArrayLike<number>, count: number, stride: number, target: Vec3, view: View, least: number): number {
     const yaw = view.yaw * RAD, pitch = view.pitch * RAD
     const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch)
     // From the eye toward the target, across it, and up it.
@@ -39,7 +38,6 @@ export function fitDistance(positions: ArrayLike<number>, count: number, stride:
     const tanH = Math.tan(view.fov * RAD / 2) * view.aspect * view.fill[0]
     let d = least
     for (let i = 0; i < count; i += Math.max(1, stride)) {
-        if (positions[i * 3 + 1] < lowest) continue
         const px = positions[i * 3] - target[0], py = positions[i * 3 + 1] - target[1], pz = positions[i * 3 + 2] - target[2]
         const z = px * fx + py * fy + pz * fz
         const across = Math.abs(px * rx + pz * rz)
