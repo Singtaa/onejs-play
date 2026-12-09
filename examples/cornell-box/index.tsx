@@ -31,8 +31,8 @@ function CornellBox() {
     const bottom = narrow ? 240 : 0
     const aspect = stage.width / Math.max(1, stage.height - top - bottom)
     // The room must fit across a tall screen too.
-    const lens = aspect < 1 ? LENS * Math.max(0.4, aspect * 1.05) : LENS
-    const orbit = useOrbit({ target: [0, 1, 0], distance: 3.75, pitch: 0, yaw: 0, pitchRange: [-12, 25], distanceRange: [2.4, 4.6] })
+    const lens = aspect < 1 ? LENS * Math.max(0.4, aspect * 0.8) : LENS
+    const orbit = useOrbit({ target: [0, 1, 0], distance: narrow ? 3.1 : 3.75, pitch: 4, yaw: 0, pitchRange: [-12, 25], distanceRange: [2.4, 4.6] })
 
     const [light, setLight] = useState(LIGHT)
     const [warmth, setWarmth] = useState(WARMTH)
@@ -53,6 +53,7 @@ function CornellBox() {
 
     const scale = SCALES[budget.current.scale]
     const spp = budget.current.paths
+    const readout = `${(Math.floor(samples / 10) * 10).toLocaleString("en-US")} samples a pixel, ${spp} a frame`
     const key = [light, warmth, ior, roughness, bounces, ...orbit.eye, scale].join(" ")
 
     useFrame((dt) => {
@@ -72,16 +73,15 @@ function CornellBox() {
                     uniforms={{ eye: orbit.eye, target: orbit.target, lens, samples, spp, bounces, lightSize: light, warmth, ior, roughness }}
                     style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} />
             </View>
-            <Title name="Cornell Box" line="Path traced, refining every frame" hint="Drag to look around" narrow={narrow} />
-            <Panel narrow={narrow} right={stage.width / stage.height > 1.4}>
+            <Title name="Cornell Box" line="Path traced, refining every frame" hint={narrow ? "Drag to look around" : `Drag to look around. ${readout}`} narrow={narrow} />
+            {/* A strip along the bottom on a wide screen, where it covers only the floor nearest the camera. */}
+            <Panel narrow={narrow} strip={!narrow}>
                 <Dial name="light" value={light} low={0.2} high={1.6} digits={2} onChange={setLight} />
                 <Dial name="warmth" value={warmth} low={0} high={1} digits={2} onChange={setWarmth} />
                 <Dial name="glass" value={ior} low={1} high={2.4} digits={2} onChange={setIor} />
                 <Dial name="metal" value={roughness} low={0} high={1} digits={2} onChange={setRoughness} />
                 <Dial name="bounces" value={bounces} low={1} high={10} step={1} digits={0} onChange={setBounces} />
-                <Text style={{ color: FAINT, fontSize: 11, marginTop: 10 }}>
-                    {`${(Math.floor(samples / 10) * 10).toLocaleString("en-US")} samples a pixel, ${spp} a frame at ${scale} pixels a point`}
-                </Text>
+                {narrow && <Text style={{ color: FAINT, fontSize: 11, marginTop: 10 }}>{readout}</Text>}
             </Panel>
         </View>
     )

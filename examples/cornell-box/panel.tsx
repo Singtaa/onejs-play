@@ -1,6 +1,6 @@
 // The panel of values a visitor changes. Every row is a label, a control, and a
 // readout in a fixed-width box, right-aligned, so nothing jitters as it moves.
-import type { ReactNode } from "react"
+import { Children, type ReactNode } from "react"
 import { View, Text, Slider } from "oj"
 
 export const INK = "#f4efe8"
@@ -10,12 +10,29 @@ export const FAINT = "#6f6a64"
 const LABEL = 64
 const READOUT = 40
 
-export function Panel({ narrow, right, children }: { narrow: boolean, right?: boolean, children: ReactNode }) {
+/** The panel: bottom left, or across the bottom on a phone. A strip lays its rows side by side along the bottom. */
+export function Panel({ narrow, strip, children }: { narrow: boolean, strip?: boolean, children: ReactNode }) {
+    if (strip) {
+        return (
+            <View style={{
+                position: "absolute", left: 20, right: 20, bottom: 14,
+                flexDirection: "row",
+                paddingBottom: 8, paddingLeft: 14, paddingRight: 14,
+                borderRadius: 14,
+                backgroundColor: "#0a0b10c8",
+                borderWidth: 1, borderColor: "#ffffff14",
+            }}>
+                {Children.map(children, (child, i) => (
+                    <View style={{ flexGrow: 1, flexBasis: 0, marginLeft: i === 0 ? 0 : 22 }}>{child}</View>
+                ))}
+            </View>
+        )
+    }
     return (
         <View style={{
             position: "absolute",
-            left: narrow ? 10 : right ? undefined : 20,
-            right: narrow ? 10 : right ? 20 : undefined,
+            left: narrow ? 10 : 20,
+            right: narrow ? 10 : undefined,
             bottom: narrow ? 10 : 20,
             width: narrow ? undefined : 340,
             paddingTop: 10, paddingBottom: 12, paddingLeft: 14, paddingRight: 14,

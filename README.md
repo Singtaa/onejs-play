@@ -863,9 +863,9 @@ way, and they typecheck against `oj` exactly as a published game does:
 | `ember` | 10.8 KB | A fire written as a shader file, with the file on screen beside it |
 | `tuner` | 9.0 KB | Three uniforms, the shader that reads them, and its TypeScript source side by side |
 | `foobar` | 2.1 KB | A test bed for the asset path |
-| `metaballs` | 11.0 KB | Marching cubes in a frame loop: the field, the case table and a glossy `scene.mesh` set every frame |
-| `mandelbulb` | 67.1 KB | A fractal sphere-traced in one shader, and a governor that picks the pixel count the GPU can afford |
-| `cornell-box` | 123.0 KB | A path tracer accumulating over `previous`, restarted by every change, with one trace call a loop step so it compiles fast without a GPU |
+| `metaballs` | 11.4 KB | Marching cubes in a frame loop: the field, the case table and a glossy `scene.mesh` set every frame |
+| `mandelbulb` | 67.4 KB | A fractal sphere-traced in one shader, and a governor that picks the pixel count the GPU can afford |
+| `cornell-box` | 123.4 KB | A path tracer accumulating over `previous`, restarted by every change, with one trace call a loop step so it compiles fast without a GPU |
 
 Every one typechecks against `oj` exactly as a published game does, the
 logic in each is tested without a screen, and `npm test` also runs `ojplay test` on

@@ -22,7 +22,7 @@ export default async function (cart) {
     const samples = async () => {
         const line = (await read()).find((t) => t.includes("samples a pixel"))
         if (!line) throw new Error("no sample readout")
-        return Number(line.split(" ")[0].replace(/,/g, ""))
+        return Number(line.match(/([\d,]+) samples a pixel/)[1].replace(/,/g, ""))
     }
 
     // Without a GPU (CI's browsers) a frame can take a third of a second, so

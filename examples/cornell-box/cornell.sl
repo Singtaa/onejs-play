@@ -25,6 +25,11 @@ uniform float samples = 0;
 const float PI = 3.14159265;
 const float FAR = 1e4;
 const float LIGHT_Y = 1.985;
+// Half the room's width, and where its open side is: wider and deeper than
+// the classic cube, so that at 16:9 the walls, floor and ceiling run out of
+// the picture rather than leaving black around it.
+const float ROOM_W = 1.45;
+const float ROOM_FRONT = -2.2;
 
 // What a ray can hit, by id.
 const float FLOOR = 0;
@@ -37,9 +42,9 @@ const float GLASS = 6;
 const float METAL = 7;
 const float FRONT = 8;
 
-const float3 BALL = float3(0.42, 0.42, -0.3);
+const float3 BALL = float3(0.55, 0.42, -0.2);
 const float BALL_R = 0.42;
-const float3 BLOCK = float3(-0.38, 0.62, 0.3);
+const float3 BLOCK = float3(-0.5, 0.62, 0.3);
 const float3 BLOCK_HALF = float3(0.3, 0.62, 0.3);
 const float BLOCK_TURN = 0.38;
 
@@ -77,12 +82,12 @@ float axisOf(float3 v, float t) {
     return 2;
 }
 
-// The room as one box, -1..1 by 0..2 by -1..1, open at the front (z = -1)
+// The room as one box, ROOM_W either side by 0..2 by ROOM_FRONT..1, open at the front
 // from outside: from inside, the open side is a white wall behind the camera.
 float2 room(float3 ro, float3 rd) {
     float3 inv = float3(1 / safe(rd.x), 1 / safe(rd.y), 1 / safe(rd.z));
-    float3 a = (float3(-1, 0, -1) - ro) * inv;
-    float3 b = (float3(1, 2, 1) - ro) * inv;
+    float3 a = (float3(-ROOM_W, 0, ROOM_FRONT) - ro) * inv;
+    float3 b = (float3(ROOM_W, 2, 1) - ro) * inv;
     float3 lo = min(a, b);
     float3 hi = max(a, b);
     float tin = max(max(lo.x, lo.y), lo.z);
