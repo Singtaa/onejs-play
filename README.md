@@ -863,6 +863,7 @@ way, and they typecheck against `oj` exactly as a published game does:
 | `ember` | 10.8 KB | A fire written as a shader file, with the file on screen beside it |
 | `tuner` | 9.0 KB | Three uniforms, the shader that reads them, and its TypeScript source side by side |
 | `foobar` | 2.1 KB | A test bed for the asset path |
+| `mandelbulb` | 67.3 KB | A fractal sphere-traced in one shader, and a governor that picks the pixel count the GPU can afford |
 
 Every one typechecks against `oj` exactly as a published game does, the
 logic in each is tested without a screen, and `npm test` also runs `ojplay test` on

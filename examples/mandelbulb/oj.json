@@ -1,0 +1,10 @@
+{
+    "schema": 1,
+    "runtime": "1.12",
+    "name": "Mandelbulb",
+    "author": "singtaa",
+    "description": "The Mandelbulb, a 3D fractal, raymarched in one shader. Each pixel's ray steps by a distance estimate until it meets the surface (sphere tracing, John C. Hart 1996), and the colour comes from how close each point's orbit passes the axes (Inigo Quilez, iquilezles.org/articles/mandelbulb). Change the power, the detail, the glow and the colours, and drag to turn it.",
+    "entry": "index.tsx",
+    "tags": ["shader", "3d", "visual"],
+    "controls": ["pointer", "touch"]
+}
