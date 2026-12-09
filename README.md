@@ -863,7 +863,7 @@ way, and they typecheck against `oj` exactly as a published game does:
 | `ember` | 10.8 KB | A fire written as a shader file, with the file on screen beside it |
 | `tuner` | 9.0 KB | Three uniforms, the shader that reads them, and its TypeScript source side by side |
 | `foobar` | 2.1 KB | A test bed for the asset path |
-| `metaballs` | 12.9 KB | Marching cubes in a frame loop: the field, the case table and a candy chrome `scene.mesh` set every frame with joins kept as vivid as their colours, reflected in the floor by a mirrored copy under a translucent glaze |
+| `metaballs` | 14.9 KB | Marching cubes in a frame loop: the field, the case table and a candy chrome `scene.mesh` set every frame with joins kept as vivid as their colours, reflected in a glossy floor by a mirrored copy that fades with height, and a camera that backs off to keep any number of blobs and their reflection in frame |
 | `mandelbulb` | 67.4 KB | A fractal sphere-traced in one shader, and a governor that picks the pixel count the GPU can afford |
 | `cornell-box` | 123.4 KB | A path tracer accumulating over `previous`, restarted by every change, with one trace call a loop step so it compiles fast without a GPU |
 | `wrecking-ball` | 13.7 KB | Rigid bodies from `useWorld` on `scene.mesh` models, a kinematic ball on a pendulum, dust as closed-form puffs on one mesh, and a rewind played from recorded poses then settled by `world.restore` |

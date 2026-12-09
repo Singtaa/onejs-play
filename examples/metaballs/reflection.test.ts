@@ -15,7 +15,7 @@ describe("reflection", () => {
     const s = createSurface()
     polygonize(s, BALLS, 24, 4, 1, false)
     const m = createMirror()
-    reflect(s, -2, m)
+    reflect(s, -2, 1.5, m)
 
     it("flips every vertex and normal through the floor", () => {
         expect(s.vertices).toBeGreaterThan(300)
@@ -23,6 +23,14 @@ describe("reflection", () => {
             expect(m.positions[v * 3]).toBe(s.positions[v * 3])
             expect(m.positions[v * 3 + 1]).toBeCloseTo(-4 - s.positions[v * 3 + 1], 5)
             expect(m.normals[v * 3 + 1]).toBe(-s.normals[v * 3 + 1])
+        }
+    })
+
+    it("fades each vertex to e^-(h / falloff)^2 at h metres above the floor, its colour kept", () => {
+        for (let v = 0; v < s.vertices; v += 37) {
+            const height = s.positions[v * 3 + 1] + 2
+            expect(m.colors[v * 4]).toBe(s.colors[v * 3])
+            expect(m.colors[v * 4 + 3]).toBeCloseTo(Math.exp(-((height / 1.5) ** 2)), 6)
         }
     })
 
