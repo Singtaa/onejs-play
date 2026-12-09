@@ -13,8 +13,8 @@ import { createGovernor, stepGovernor } from "./governor"
 import { LessonCard, useEdited, type Next } from "./lesson"
 
 const SPIN = 9             // degrees a second it turns until you drag it
-// The next 101 in Home's row, once it is on the site: { to: "@learn/neural-net-101", title: "Neural Net 101" }.
-const NEXT: Next | null = null
+// The next 101 in Home's row.
+const NEXT: Next | null = { to: "@learn/neural-net-101", title: "Neural Net 101" }
 
 /** 40 degrees from top to bottom, as a lens in screen heights. */
 const LENS = 0.5 / Math.tan((40 / 2) * (Math.PI / 180))

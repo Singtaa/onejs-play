@@ -38,7 +38,8 @@ export function LessonCard({ course, title, ask, done, edited, next, narrow }: {
             <Text style={{ color: "#ffc46b", fontSize: 12, letterSpacing: 1 }}>{course}</Text>
             <Text style={{ color: "#f4f6fb", fontSize: narrow ? 20 : 22, unityFontStyleAndWeight: "bold", marginTop: 2 }}>{title}</Text>
             <Text style={{ color: "#dfe4ee", fontSize: 15, marginTop: 8, whiteSpace: "normal" }}>{edited ? done : ask}</Text>
-            {edited && next && (
+            {/* Link ships from runtime 1.13; on an older container (staging's 1.12) the card goes without it. */}
+            {edited && next && typeof Link === "function" && (
                 <Link to={next.to} page
                     style={{ marginTop: 12, paddingLeft: 14, paddingRight: 14, backgroundColor: "#3a2f63", color: "#f4f6fb", borderRadius: 8 }}>
                     {`Next: ${next.title}`}
