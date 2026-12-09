@@ -210,6 +210,10 @@ export function serve({ runtime, root, manifest, bundle, site = DEFAULT_SITE, po
     // can say whether the page was ever asked for, rather than leave a slow
     // machine, a slow server and a stuck browser reading the same.
     let pageAskedAt = null
+    // The container's bytes sent so far: a start still downloading is moving
+    // even where Unity's own progress does not show it (the wasm arrives
+    // after its loader reads 90%), which Game.ready counts as moving.
+    let runtimeSent = 0
     const server = http.createServer(async (req, res) => {
         const url = decodeURIComponent((req.url ?? "/").split("?")[0])
         const send = (code, body, type) => { res.writeHead(code, { "content-type": type, "cache-control": "no-store" }); res.end(body) }
@@ -265,12 +269,17 @@ export function serve({ runtime, root, manifest, bundle, site = DEFAULT_SITE, po
             }
         }
         if (file === null || url.includes("..") || !fs.existsSync(file) || !fs.statSync(file).isFile()) return send(404, "not found", "text/plain")
-        res.writeHead(200, { "content-type": TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream", "cache-control": "no-store" })
-        fs.createReadStream(file).pipe(res)
+        // With its length, so Unity's loader can count the download: sent in
+        // chunks, its progress read 0% until all 14 MB had arrived, and a slow
+        // start looked the same as a stuck one (Game.ready).
+        res.writeHead(200, { "content-type": TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream", "cache-control": "no-store", "content-length": fs.statSync(file).size })
+        const stream = fs.createReadStream(file)
+        stream.on("data", (chunk) => { runtimeSent += chunk.length })
+        stream.pipe(res)
     })
     return new Promise((resolve) => {
         server.listen(port, "127.0.0.1", () => {
-            resolve({ url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close(), pageAskedAt: () => pageAskedAt })
+            resolve({ url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close(), pageAskedAt: () => pageAskedAt, runtimeSent: () => runtimeSent })
         })
     })
 }

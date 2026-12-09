@@ -53,10 +53,23 @@ export class Game {
         return this.browser.console
     }
 
-    /** Waits for the container to report the game started and for its first frames to run, or throws what went wrong. */
-    async ready(timeoutMs = 60000) {
-        const until = Date.now() + timeoutMs
-        while (Date.now() < until) {
+    /**
+     * Waits for the container to report the game started and for its first
+     * frames to run, or throws what went wrong. A start is given as long as it
+     * keeps moving (the page's status line or the files it has received
+     * change) and fails once nothing has moved for `timeoutMs`, or at `capMs`
+     * whatever it is doing; either failure says where the page had got to.
+     * A fixed 60 s used to race a start slowed by load: about 2 runs in 140
+     * gave up with "did not start within 60s" and nothing else (9 Dec 2026).
+     */
+    async ready(timeoutMs = 60000, { capMs = Math.max(timeoutMs, 150000) } = {}) {
+        const began = Date.now()
+        const look = Math.min(1000, timeoutMs / 4)
+        let moved = began
+        let lastLook = 0
+        let seen
+        let state = null
+        for (;;) {
             const line = this.browser.console.find((l) => l.text.startsWith("[oj-local] "))
             if (line) {
                 this.browser.console.splice(this.browser.console.indexOf(line), 1)
@@ -70,9 +83,42 @@ export class Game {
                 }
                 throw new Error(line.text.slice("[oj-local] error ".length))
             }
+            const now = Date.now()
+            if (now - lastLook >= look) {
+                lastLook = now
+                state = await this.startState()
+                const sent = this.server.runtimeSent?.() ?? 0
+                const key = state.shown === undefined ? `|||${sent}` : `${state.shown}|${state.files.length}|${sent}`
+                if (key !== null && key !== seen) { seen = key; moved = now }
+            }
+            if (now - began >= capMs) throw new Error(`the cart did not start within ${capMs / 1000} s: ${startSaid(state)}`)
+            if (now - moved >= timeoutMs) throw new Error(`the cart did not start: nothing moved for ${timeoutMs / 1000} s; ${startSaid(state)}`)
             await sleep(100)
         }
-        throw new Error(`the cart did not start within ${timeoutMs / 1000}s`)
+    }
+
+    /**
+     * Where the page's start is: the line it shows (loading runtime N%,
+     * starting, an error), whether the container has installed __ojPlay, and
+     * when each container file finished arriving, so a slow start is read
+     * rather than guessed at. `{ error }` when the page does not answer.
+     */
+    async startState() {
+        try {
+            return JSON.parse(await this.browser.eval(`JSON.stringify((() => {
+                const shown = document.getElementById("s")
+                return {
+                    shown: shown ? shown.textContent : "(status gone)",
+                    at: performance.now() / 1000,
+                    ojPlay: typeof globalThis.__ojPlay,
+                    files: performance.getEntriesByType("resource")
+                        .filter((r) => r.name.includes("/runtime/") || r.name.includes("/bundle.js"))
+                        .map((r) => r.name.split("/").pop().split("?")[0] + " " + (r.responseEnd / 1000).toFixed(1) + " s"),
+                }
+            })())`))
+        } catch (error) {
+            return { error: error.message }
+        }
     }
 
     /** Rebuilds the folder and swaps the new bundle in, leaving the container up. Resolves to the swap time in ms. */
@@ -338,6 +384,13 @@ export async function start(root, { headless = true, gpu = false, window: size, 
         throw new Error(`${error.message}; ${pageRequestSaid(server.pageAskedAt?.() ?? null, navigated)}${page ? `; ${page}` : ""}`, { cause: error })
     }
     return game
+}
+
+/** A start's state (Game.startState) as one line for a failure. */
+export function startSaid(state) {
+    if (state === null) return "the page was not looked at"
+    if (state.error !== undefined) return `the page did not answer (${state.error})`
+    return `the page says ${JSON.stringify(state.shown)} at ${Number(state.at).toFixed(1)} s, __ojPlay ${state.ojPlay}, files arrived: ${state.files.join(", ") || "none"}`
 }
 
 /**
