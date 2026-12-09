@@ -10,12 +10,12 @@ export const FAINT = "#6f6a64"
 const LABEL = 64
 const READOUT = 40
 
-export function Panel({ narrow, children }: { narrow: boolean, children: ReactNode }) {
+export function Panel({ narrow, right, children }: { narrow: boolean, right?: boolean, children: ReactNode }) {
     return (
         <View style={{
             position: "absolute",
-            left: narrow ? 10 : 20,
-            right: narrow ? 10 : undefined,
+            left: narrow ? 10 : right ? undefined : 20,
+            right: narrow ? 10 : right ? 20 : undefined,
             bottom: narrow ? 10 : 20,
             width: narrow ? undefined : 340,
             paddingTop: 10, paddingBottom: 12, paddingLeft: 14, paddingRight: 14,

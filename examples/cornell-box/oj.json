@@ -1,0 +1,10 @@
+{
+    "schema": 1,
+    "runtime": "1.12",
+    "name": "Cornell Box",
+    "author": "singtaa",
+    "description": "Light followed as it bounces, path traced in your browser. Glass, metal and a lamp you can change.",
+    "entry": "index.tsx",
+    "tags": ["shader", "3d", "visual"],
+    "controls": ["pointer", "touch"]
+}
