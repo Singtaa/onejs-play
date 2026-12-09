@@ -1,0 +1,10 @@
+{
+    "schema": 1,
+    "runtime": "1.12",
+    "name": "Wrecking Ball",
+    "author": "singtaa",
+    "description": "A brick wall, a ball on a chain, and the same seconds played backwards so the wall builds itself again.",
+    "entry": "index.tsx",
+    "tags": ["physics", "3d", "visual"],
+    "controls": ["pointer", "touch"]
+}

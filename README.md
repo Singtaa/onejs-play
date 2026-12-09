@@ -866,6 +866,7 @@ way, and they typecheck against `oj` exactly as a published game does:
 | `metaballs` | 11.4 KB | Marching cubes in a frame loop: the field, the case table and a glossy `scene.mesh` set every frame |
 | `mandelbulb` | 67.4 KB | A fractal sphere-traced in one shader, and a governor that picks the pixel count the GPU can afford |
 | `cornell-box` | 123.4 KB | A path tracer accumulating over `previous`, restarted by every change, with one trace call a loop step so it compiles fast without a GPU |
+| `wrecking-ball` | 8.5 KB | Rigid bodies from `useWorld` on `scene.mesh` models, a kinematic ball on a pendulum, and a rewind played from recorded poses then settled by `world.restore` |
 
 Every one typechecks against `oj` exactly as a published game does, the
 logic in each is tested without a screen, and `npm test` also runs `ojplay test` on
