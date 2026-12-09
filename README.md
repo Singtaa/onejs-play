@@ -676,6 +676,10 @@ Things that are not obvious from the code:
 
 `scripts/make-models.mjs` writes the examples' simple models (boxes and
 cylinders in flat colours), so none of their `.glb` files lacks a source.
+`scripts/stage-showcase.mjs` puts the showcase carts (Mandelbulb, Metaballs,
+Cornell Box, Wrecking Ball, Curl Ink) on play-staging as `@learn`, unlisted,
+and `scripts/showcase-staging.json` keeps their sids; production goes through
+oj-play.
 
 ## Other people
 
