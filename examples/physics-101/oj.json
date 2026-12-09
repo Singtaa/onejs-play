@@ -1,10 +1,10 @@
 {
     "schema": 1,
-    "runtime": "1.12",
+    "runtime": "1.14.3",
     "name": "Physics 101",
     "author": "learn",
     "description": "A ball on a chain smashes a brick wall, then the wall builds itself again. Change the chain and watch the swing change.",
     "entry": "index.tsx",
-    "tags": ["learn", "physics", "3d"],
+    "tags": ["teaching", "learn", "physics", "3d"],
     "controls": ["pointer", "touch"]
 }
