@@ -38,7 +38,9 @@ export function Panel({ narrow, strip, children }: { narrow: boolean, strip?: bo
             width: narrow ? undefined : 340,
             paddingTop: 10, paddingBottom: 12, paddingLeft: 14, paddingRight: 14,
             borderRadius: 14,
-            backgroundColor: "#0a0b10c8",
+            // On a phone the panel covers a good part of the picture, and whatever
+            // passes behind it would read as marks on the controls.
+            backgroundColor: narrow ? "#0a0b10f0" : "#0a0b10c8",
             borderWidth: 1, borderColor: "#ffffff14",
         }}>
             {children}

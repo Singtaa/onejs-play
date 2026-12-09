@@ -122,7 +122,7 @@ function WreckingBall() {
     const world = useWorld()
     const orbit = useOrbit({
         // A narrow screen looks at the wall more squarely, so the ball raised off to one side stays in frame.
-        target: [0, 1.7, 0], distance: narrow ? 18 : 11.5, yaw: narrow ? -4 : 34, pitch: 10,
+        target: [0, 1.7, 0], distance: narrow ? 20.5 : 11.5, yaw: narrow ? -4 : 34, pitch: 10,
         pitchRange: [2, 45], distanceRange: [7, 26], camera: scene,
     })
 
@@ -166,8 +166,13 @@ function WreckingBall() {
         scene.spawn(dust.current, { castShadows: false, receiveShadows: false })
         scene.spawn(scene.mesh({ ...ground(100, 100, [0.47, 0.36, 0.26]), roughness: 1 }))
         scene.spawn(scene.mesh({ ...distance(48, [0.4, 0.31, 0.23], [0.91, 0.71, 0.54]), roughness: 1 }))
-        const slab = scene.mesh({ ...box(10, 0.12, 5), color: "#8b867e", roughness: 0.9 })
-        scene.spawn(slab, { position: [0, -0.055, 0.6] })
+        // Thick enough to show an edge above the dirt, cast in panels with dark seams.
+        const slab = scene.mesh({ ...box(10, 0.24, 5), color: "#7a6f62", roughness: 0.92 })
+        scene.spawn(slab, { position: [0, -0.11, 0.6] })
+        const seam = scene.mesh({ ...box(0.035, 0.01, 5), color: "#3e362e", roughness: 1 })
+        for (const x of [-2.5, 0, 2.5]) scene.spawn(seam, { position: [x, 0.006, 0.6], castShadows: false })
+        const cross = scene.mesh({ ...box(10, 0.01, 0.035), color: "#3e362e", roughness: 1 })
+        scene.spawn(cross, { position: [0, 0.006, 0.6], castShadows: false })
         const stone = scene.mesh({ ...box(0.34, 0.16, 0.22), color: "#8f8a82", roughness: 0.95 })
         const shard = scene.mesh({ ...box(0.28, 0.14, 0.14), color: "#8e4a35", roughness: 0.9 })
         scene.scatter(stone, rubble(70, 6, 16, 3))
