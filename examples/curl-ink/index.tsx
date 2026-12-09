@@ -27,7 +27,12 @@ interface Pointer {
 function CurlInk() {
     const stage = useStage()
     const narrow = stage.width < 640
-    const scrim = fx.useTexture(shade, () => shade.gradient([{ color: [0.01, 0.01, 0.03, 0.7], at: 0 }, { color: [0.01, 0.01, 0.03, 0], at: 1 }], "down"))
+    // Dense through the three lines of text, then fading out below them.
+    const scrim = fx.useTexture(shade, () => shade.gradient([
+        { color: [0.01, 0.01, 0.03, 0.88], at: 0 },
+        { color: [0.01, 0.01, 0.03, 0.72], at: 0.5 },
+        { color: [0.01, 0.01, 0.03, 0], at: 1 },
+    ], "down"))
     const [flow, setFlow] = useState(FLOW)
     const [eddies, setEddies] = useState(EDDIES)
     const [amount, setAmount] = useState(INK)
@@ -67,8 +72,8 @@ function CurlInk() {
                     uniforms={{ flow, eddies, ink: amount, fade, pointer: finger.at, push: finger.push, stir: finger.down ? 1 : 0 }}
                     style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} />
             </View>
-            <View pickingMode="Ignore" style={{ position: "absolute", left: 0, top: 0, right: 0, height: narrow ? 140 : 150, backgroundImage: scrim }} />
-            <Title name="Curl Ink" line="Dye on a flow made of noise, never solved for" hint="Drag to stir" narrow={narrow} />
+            <View pickingMode="Ignore" style={{ position: "absolute", left: 0, top: 0, right: 0, height: narrow ? 170 : 190, backgroundImage: scrim }} />
+            <Title name="Curl Ink" line="Ink stirred by curl noise, no fluid solver" hint="Drag to stir" narrow={narrow} />
             <Panel narrow={narrow} strip={!narrow}>
                 <Dial name="flow" value={flow} low={0} high={3} digits={2} onChange={setFlow} />
                 <Dial name="eddies" value={eddies} low={1} high={6} digits={1} onChange={setEddies} />
