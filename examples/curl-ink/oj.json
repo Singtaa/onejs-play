@@ -1,0 +1,10 @@
+{
+    "schema": 1,
+    "runtime": "1.12",
+    "name": "Curl Ink",
+    "author": "singtaa",
+    "description": "Four inks poured into a swirling flow made of noise. Drag to stir them.",
+    "entry": "index.tsx",
+    "tags": ["shader", "visual", "toy"],
+    "controls": ["pointer", "touch"]
+}

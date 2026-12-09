@@ -867,6 +867,7 @@ way, and they typecheck against `oj` exactly as a published game does:
 | `mandelbulb` | 67.4 KB | A fractal sphere-traced in one shader, and a governor that picks the pixel count the GPU can afford |
 | `cornell-box` | 123.4 KB | A path tracer accumulating over `previous`, restarted by every change, with one trace call a loop step so it compiles fast without a GPU |
 | `wrecking-ball` | 13.7 KB | Rigid bodies from `useWorld` on `scene.mesh` models, a kinematic ball on a pendulum, dust as closed-form puffs on one mesh, and a rewind played from recorded poses then settled by `world.restore` |
+| `curl-ink` | 46.3 KB | Dye advected through a curl-noise velocity field over `previous`: semi-Lagrangian steps read back through a nine-tap Catmull-Rom so filaments stay sharp, four wandering sources, and a drag that stirs |
 
 Every one typechecks against `oj` exactly as a published game does, the
 logic in each is tested without a screen, and `npm test` also runs `ojplay test` on
