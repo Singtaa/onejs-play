@@ -108,6 +108,48 @@ function load(src) {
     for (const type of EVENTS) addEventListener(type, wake, true)
 })()
 
+/*
+ * Lend Unity focus while the pointer is over the page.
+ *
+ * UI Toolkit's default event system drops every pointer and wheel event while
+ * Application.isFocused is false, on macOS, Windows and Linux (a browser on
+ * those counts), and Unity's framework sets that from the window's focus and
+ * blur events. So once the page beside this one took focus, the game stopped
+ * answering its wheel and hover until it was clicked: measured on
+ * play.onejs.com, 75 wheel events reached the canvas after the editor took
+ * focus and the preview's ScrollView never moved. A web page answers its
+ * wheel without focus, and a game in one should too.
+ *
+ * A synthetic focus event on the window is what Unity listens to, and it
+ * leaves the real focus where it was, so the editor beside a preview keeps
+ * the keyboard. The blur goes back when the pointer leaves a page that is
+ * still unfocused; a page clicked into meanwhile has real focus and is left
+ * alone, and a real blur after it ends the loan, so the next wheel lends
+ * again. The wheel lends too, since a Next pill hands focus to the editor with
+ * the pointer still on the game and nothing moves before the next wheel.
+ */
+;(function lendFocusToPointer() {
+    let lent = false
+    function lend() {
+        if (lent || document.hasFocus()) return
+        lent = true
+        dispatchEvent(new FocusEvent("focus"))
+    }
+    function takeBack() {
+        if (!lent) return
+        lent = false
+        if (!document.hasFocus()) dispatchEvent(new FocusEvent("blur"))
+    }
+    // The browser's own focus and blur end a loan: Unity has heard the truth.
+    // Ours are untrusted, so they do not.
+    const settle = (e) => { if (e.isTrusted) lent = false }
+    addEventListener("focus", settle, true)
+    addEventListener("blur", settle, true)
+    addEventListener("pointermove", lend, true)
+    addEventListener("wheel", lend, true)
+    document.documentElement.addEventListener("pointerleave", takeBack)
+})()
+
 ${bundle}
 ${report}
 ${light}
