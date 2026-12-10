@@ -229,6 +229,9 @@ export type { LinkProps } from "./link"
 // A value beside the line that made it, drawn in the OJPlay editor (show.ts).
 export { show } from "./show"
 
+// The file the editor has open, so a cart can render what the learner reads (editor-file.ts).
+export { useEditorFile } from "./editor-file"
+
 // components
 
 export {
