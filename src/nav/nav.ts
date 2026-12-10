@@ -112,61 +112,116 @@ const NAV_NODES_MAX = 65535
 const WAY_POLYS = 1024
 
 /**
- * The way from `from` to `to` as oj's corners: without `from`, and `[to]` for a path that never leaves its polygon.
- * computePath's steps (the polygons under each end, A* between them, the corners along that corridor), with room for
- * every polygon and corner the way has: computePath's buffers are fixed, and one too small cuts the way short and
- * still says success, as a search out of nodes does. A goal the floor does not reach gives the way to the polygon
- * nearest it, as computePath's does. [] when an end is off the floor.
+ * The wasm objects a nav's queries have Detour write its answers into, made once with the nav and freed by its
+ * dispose. recast-navigation's NavMeshQuery makes and frees each one on every call, through the WebIDL binder: a
+ * malloc, a free and a pointer cache entry each, which was a third of findNearestPoly's time and of a way's
+ * (PrimoEden Win 004, 9 Dec 2026). Every answer is copied out before it is returned, so one held from the last query
+ * is never changed by the next. Not for two queries at once; a nav's never are.
  */
-export function wayOn(R: Recast, query: any, from: Vec3, to: Vec3, reach: { x: number, y: number, z: number }, filter: any, nodes: number): Vec3[] {
-    const a = { x: from[0], y: from[1], z: from[2] }, b = { x: to[0], y: to[1], z: to[2] }
-    const start = query.findNearestPoly(a, { halfExtents: reach, filter }).nearestRef
-    const end = query.findNearestPoly(b, { halfExtents: reach, filter }).nearestRef
-    if (start === 0 || end === 0) return []
-    const tooSmall = (status: number) => (status & R.Detour.DT_BUFFER_TOO_SMALL) !== 0
-    let found = query.findPath(start, end, a, b, { filter, maxPathPolys: Math.min(WAY_POLYS, nodes) })
-    // A corridor is never longer than the nodes its search had.
-    if (tooSmall(found.status) && nodes > WAY_POLYS) {
-        found.polys.destroy()
-        found = query.findPath(start, end, a, b, { filter, maxPathPolys: nodes })
+export class NavScratch {
+    private readonly ref: any
+    private readonly point: any
+    private readonly over: any
+    private readonly count: any
+    private readonly polys: any
+    private readonly corners: any
+    private readonly flags: any
+    private readonly refs: any
+    private freed = false
+
+    constructor(private readonly R: Recast) {
+        this.ref = new R.Raw.UnsignedIntRef()
+        this.point = new R.Raw.Vec3()
+        this.over = new R.Raw.BoolRef()
+        this.count = new R.Raw.IntRef()
+        this.polys = new R.UnsignedIntArray()
+        this.corners = new R.FloatArray()
+        this.flags = new R.UnsignedCharArray()
+        this.refs = new R.UnsignedIntArray()
     }
-    const polys = found.polys
-    try {
-        if (!R.statusSucceed(found.status) || polys.size === 0) return []
-        let goal = b
+
+    /** The polygon nearest `p` within `half` either way, or 0. Its nearest point is then `point()`'s, until the next query. */
+    poly(query: any, p: readonly number[], half: readonly number[], filter: any): number {
+        const status = query.raw.findNearestPoly(p, half, filter.raw, this.ref, this.point, this.over)
+        // A failed search may leave the last answer where it was.
+        return this.R.statusSucceed(status) ? this.ref.value : 0
+    }
+
+    /** The point the last poly() or closest() found, copied. */
+    pointOf(): Vec3 {
+        const q = this.point
+        return Object.freeze([q.x, q.y, q.z]) as unknown as Vec3
+    }
+
+    /** The point of polygon `ref` closest to `p`, copied, or null. */
+    closest(query: any, ref: number, p: readonly number[]): Vec3 | null {
+        return this.R.statusSucceed(query.raw.closestPointOnPoly(ref, p, this.point, this.over)) ? this.pointOf() : null
+    }
+
+    /**
+     * The way from `from` to `to` as oj's corners: without `from`, and `[to]` for a path that never leaves its polygon.
+     * computePath's steps (the polygons under each end, A* between them, the corners along that corridor), with room
+     * for every polygon and corner the way has: computePath's buffers are fixed, and one too small cuts the way short
+     * and still says success, as a search out of nodes does. A goal the floor does not reach gives the way to the
+     * polygon nearest it, as computePath's does. [] when an end is off the floor.
+     */
+    way(query: any, from: Vec3, to: Vec3, reach: { x: number, y: number, z: number }, filter: any, nodes: number): Vec3[] {
+        const R = this.R, raw = query.raw
+        const a = [from[0], from[1], from[2]], b = [to[0], to[1], to[2]], half = [reach.x, reach.y, reach.z]
+        const start = this.poly(query, a, half, filter)
+        const end = this.poly(query, b, half, filter)
+        if (start === 0 || end === 0) return []
+        const tooSmall = (status: number) => (status & R.Detour.DT_BUFFER_TOO_SMALL) !== 0
+        const polys = this.polys
+        let room = Math.min(WAY_POLYS, nodes)
+        polys.resize(room)
+        let status = raw.findPath(start, end, a, b, filter.raw, polys.raw, room)
+        // A corridor is never longer than the nodes its search had.
+        if (tooSmall(status) && nodes > WAY_POLYS) {
+            room = nodes
+            polys.resize(room)
+            status = raw.findPath(start, end, a, b, filter.raw, polys.raw, room)
+        }
+        if (!R.statusSucceed(status) || polys.size === 0) return []
+        let goal: readonly number[] = b
         const last = polys.get(polys.size - 1)
         if (last !== end) {
-            const near = query.closestPointOnPoly(last, b)
-            if (!R.statusSucceed(near.status)) return []
-            goal = near.closestPoint
+            const near = this.closest(query, last, b)
+            if (near === null) return []
+            goal = near
         }
         // A corner a polygon and the two ends is room enough; asked again with more should Detour ever want it.
-        for (let room = polys.size + 2; ; room *= 2) {
-            const s = query.findStraightPath(a, goal, polys, { maxStraightPathPoints: room })
-            try {
-                if (!R.statusSucceed(s.status)) return []
-                if (tooSmall(s.status)) continue
-                const points: Vec3[] = []
-                for (let i = 0; i < s.straightPathCount; i++) points.push(Object.freeze([s.straightPath.get(i * 3), s.straightPath.get(i * 3 + 1), s.straightPath.get(i * 3 + 2)]) as unknown as Vec3)
-                // Detour gives one point, not two, when both ends are one place.
-                return points.length <= 1 ? points : points.slice(1)
-            } finally {
-                s.straightPath.destroy(); s.straightPathFlags.destroy(); s.straightPathRefs.destroy()
-            }
+        for (let corners = polys.size + 2; ; corners *= 2) {
+            this.corners.resize(corners * 3)
+            this.flags.resize(corners)
+            this.refs.resize(corners)
+            const s = raw.findStraightPath(a, goal, polys.raw, this.corners.raw, this.flags.raw, this.refs.raw, this.count, corners, 0)
+            if (!R.statusSucceed(s)) return []
+            if (tooSmall(s)) continue
+            const n = this.count.value, c = this.corners, points: Vec3[] = []
+            for (let i = 0; i < n; i++) points.push(Object.freeze([c.get(i * 3), c.get(i * 3 + 1), c.get(i * 3 + 2)]) as unknown as Vec3)
+            // Detour gives one point, not two, when both ends are one place.
+            return points.length <= 1 ? points : points.slice(1)
         }
-    } finally {
-        polys.destroy()
     }
-}
 
-export function nearestOn(query: any, p: Vec3, reach: { x: number, y: number, z: number }, within: number | undefined, filter?: any): Vec3 | null {
-    if (within !== undefined && !(within >= 0)) throw new Error(`[oj] nav.nearest: within is metres, not ${within}`)
-    const halfExtents = within === undefined ? reach : { x: within, y: within, z: within }
-    const r = query.findNearestPoly({ x: p[0], y: p[1], z: p[2] }, { halfExtents, filter })
-    if (!r.success || r.nearestRef === 0) return null
-    const q = r.nearestPoint
-    if (within !== undefined && Math.hypot(q.x - p[0], q.y - p[1], q.z - p[2]) > within) return null
-    return Object.freeze([q.x, q.y, q.z]) as unknown as Vec3
+    /** The nearest floor to `p` within `reach` (or `within` metres every way), or null. */
+    nearest(query: any, p: Vec3, reach: { x: number, y: number, z: number }, within: number | undefined, filter: any): Vec3 | null {
+        if (within !== undefined && !(within >= 0)) throw new Error(`[oj] nav.nearest: within is metres, not ${within}`)
+        const half = within === undefined ? [reach.x, reach.y, reach.z] : [within, within, within]
+        if (this.poly(query, [p[0], p[1], p[2]], half, filter) === 0) return null
+        const q = this.pointOf()
+        if (within !== undefined && Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) > within) return null
+        return q
+    }
+
+    /** Frees them. The nav refuses any query after its dispose, so none reaches them freed. */
+    free(): void {
+        if (this.freed) return
+        this.freed = true
+        for (const raw of [this.ref, this.point, this.over, this.count]) this.R.Raw.destroy(raw)
+        for (const array of [this.polys, this.corners, this.flags, this.refs]) array.destroy()
+    }
 }
 
 /** Every walkable triangle of a navmesh, three vertices each, for scene.mesh. */
@@ -327,19 +382,23 @@ export async function buildNav(vertices: Float32Array, indices: Uint32Array, o: 
         navMesh.destroy()
         throw new Error("[oj] the navigation mesh did not build: Detour refused it")
     }
+    // The navmesh owns the bytes now and frees them with itself; let go of the wrapper alone, as a tiled nav's tiles do.
+    data.raw.isView = true
+    data.destroy()
     const nodes = navNodes(navMesh.getTile(0).header()!.polyCount(), 1)
     const query = new R.NavMeshQuery(navMesh, { maxNodes: nodes })
+    const scratch = new NavScratch(R)
     const reach = navReach(radius, o.height ?? NAV_DEFAULTS.height)
     let gone = false
     const live = () => { if (gone) throw new Error("[oj] this nav was disposed") }
     return {
         path(from: Vec3, to: Vec3): Vec3[] {
             live()
-            return wayOn(R, query, from, to, reach, query.defaultFilter, nodes)
+            return scratch.way(query, from, to, reach, query.defaultFilter, nodes)
         },
         nearest(point: Vec3, within?: number): Vec3 | null {
             live()
-            return nearestOn(query, point, reach, within)
+            return scratch.nearest(query, point, reach, within, query.defaultFilter)
         },
         polygons() {
             live()
@@ -348,6 +407,7 @@ export async function buildNav(vertices: Float32Array, indices: Uint32Array, o: 
         dispose() {
             if (gone) return
             gone = true
+            scratch.free()
             query.destroy()
             navMesh.destroy()
         },

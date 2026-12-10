@@ -29,7 +29,7 @@
  */
 
 import type { Vec3 } from "../models"
-import { NAV_DEFAULTS, buildNavTile, floorOf, loadRecast, navConfig, navNodes, navReach, nearestOn, wayOn, type Nav, type NavOptions, type NavSolid, type Recast } from "./nav"
+import { NAV_DEFAULTS, buildNavTile, floorOf, loadRecast, navConfig, navNodes, navReach, NavScratch, type Nav, type NavOptions, type NavSolid, type Recast } from "./nav"
 
 /** Where `block` and `mark` change the floor: a box, turned about y by `yaw` degrees. */
 export interface NavBox {
@@ -292,6 +292,8 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
     private readonly height: number
     private readonly filter: any
     private readonly ctx: any
+    /** What its queries have Detour write into, kept across fitQuery's new queries. */
+    private readonly scratch: NavScratch
     /** How far from the floor a way's ends and `nearest` look (navReach). */
     private readonly ends: { x: number, y: number, z: number }
     private readonly entries = new Map<B, Entry>()
@@ -332,6 +334,7 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         this.fitQuery()
         this.filter = new R.QueryFilter()
         this.ctx = new R.RecastBuildContext()
+        this.scratch = new NavScratch(R)
         this.ends = navReach(radius, height)
         this.height = height
         this.unwatch = source.watch((b) => {
@@ -729,14 +732,14 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         for (const name of Object.keys(o.cost ?? {})) if (!this.areas.has(name)) this.unknownArea(name)
         f.includeFlags = 0xffff
         f.excludeFlags = exclude
-        return wayOn(this.R, this.query, from, to, this.ends, f, this.nodes)
+        return this.scratch.way(this.query, from, to, this.ends, f, this.nodes)
     }
 
     nearest(point: Vec3, within?: number): Vec3 | null {
         this.live()
         // Any floor, an avoided area's included: what is nearest does not depend on a path's wishes.
         this.filter.excludeFlags = 0
-        return nearestOn(this.query, point, this.ends, within, this.filter)
+        return this.scratch.nearest(this.query, point, this.ends, within, this.filter)
     }
 
     polygons(): { positions: Float32Array, indices: Uint32Array } {
@@ -754,10 +757,10 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         // nearest point says: within the box across, and a walker's height up or down.
         const floorAt = (p: { x: number, y: number, z: number }): number => {
             this.filter.excludeFlags = 0
-            const r = this.query.findNearestPoly(p, { halfExtents: near, filter: this.filter })
-            if (!R.statusSucceed(r.status) || r.nearestRef === 0) return 0
-            const q = r.nearestPoint
-            return Math.abs(q.y - p.y) <= near.y && Math.hypot(q.x - p.x, q.z - p.z) <= near.x ? r.nearestRef : 0
+            const ref = this.scratch.poly(this.query, [p.x, p.y, p.z], [near.x, near.y, near.z], this.filter)
+            if (ref === 0) return 0
+            const q = this.scratch.pointOf()
+            return Math.abs(q[1] - p.y) <= near.y && Math.hypot(q[0] - p.x, q[2] - p.z) <= near.x ? ref : 0
         }
         // Every polygon a walk from `from` gets to, along the nav's own links (off-mesh ones too): Detour's
         // findPolysAroundCircle with no edge to the circle and room for every polygon. Its nodes are the query's,
@@ -792,7 +795,7 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
             nearest: (point: Vec3, within?: number): Vec3 | null => {
                 if (within !== undefined && !(within >= 0)) throw new Error(`[oj] nav.reach nearest: within is metres, not ${within}`)
                 if (!flood()) return null
-                const p = { x: point[0], y: point[1], z: point[2] }, most = within ?? Infinity
+                const p = { x: point[0], y: point[1], z: point[2] }, pa = [p.x, p.y, p.z], most = within ?? Infinity
                 this.filter.excludeFlags = 0
                 let best: Vec3 | null = null, bd = Infinity
                 for (let e = 1; ; e *= 2) {
@@ -805,10 +808,10 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
                     }
                     for (const ref of q.polyRefs as number[]) {
                         if (!refs.has(ref)) continue
-                        const c = query().closestPointOnPoly(ref, p)
-                        if (!R.statusSucceed(c.status)) continue
-                        const d = Math.hypot(c.closestPoint.x - p.x, c.closestPoint.y - p.y, c.closestPoint.z - p.z)
-                        if (d < bd) { bd = d; best = Object.freeze([c.closestPoint.x, c.closestPoint.y, c.closestPoint.z]) as unknown as Vec3 }
+                        const c = this.scratch.closest(query(), ref, pa)
+                        if (c === null) continue
+                        const d = Math.hypot(c[0] - p.x, c[1] - p.y, c[2] - p.z)
+                        if (d < bd) { bd = d; best = c }
                     }
                     if (bd <= box || box >= most || e >= 1 << 16) return bd <= most ? best : null
                 }
@@ -820,6 +823,7 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         if (this.gone) return
         this.gone = true
         this.unwatch()
+        this.scratch.free()
         this.query.destroy()
         this.navMesh.destroy()
         this.ctx.destroy()
