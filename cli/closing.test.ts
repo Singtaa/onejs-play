@@ -3,7 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { chromesOnMachine, discard } from "./chrome.mjs"
-import { CLOSE_MS, Closing, HUNG, Hung, alive, closingHung, left, removeWithin } from "./closing.mjs"
+import { CLOSE_MS, Closing, HUNG, Hung, LEFT_MS, alive, closingHung, left, removeWithin } from "./closing.mjs"
 import { makeTemp } from "./temp.mjs"
 import { cleanCommit } from "./pipelines.mjs"
 
@@ -132,6 +132,17 @@ describe("closing a run", () => {
         expect(alive(browser.pid!) || alive(gpu.pid!), "a process Chrome listed outlived the close").toBe(false)
     }, 30_000)
 
+    /**
+     * The longest a hung close may take: each bounded wait it makes (`waits`
+     * of `timeoutMs`: the kill or the walk, and the profile's removal), the
+     * list of what was left, which has its own bound (LEFT_MS), and 3 s for
+     * the rest. Not a flat 10 s: on 10 Dec windows-latest's PowerShell took
+     * 13.6 s to list, inside LEFT_MS's 15, and a close that kept every bound
+     * failed at 16.6 s. What this guards is a close that waits on the process
+     * itself, which would run to the test's 30 s timeout.
+     */
+    const closeCeiling = (timeoutMs: number, waits = 1) => (waits + 1) * timeoutMs + LEFT_MS + 3000
+
     it("returns with the verdict when a process outlives its kill, listing Chrome's tree before and what is left after", async () => {
         const profile = makeTemp("oj-close-profile-")
         const browser = neverDies(profile), gpu = neverDies(profile)
@@ -142,7 +153,7 @@ describe("closing a run", () => {
         const began = Date.now()
         const closing = new Closing()
         await discard(browser, profile, closing, { known: { list: tree }, end, timeoutMs: 1500 })
-        expect(Date.now() - began, "the close waited on a process that does not die").toBeLessThan(10_000)
+        expect(Date.now() - began, "the close waited on a process that does not die").toBeLessThan(closeCeiling(1500))
         const line = closing.line()!
         expect(line).toContain(`${HUNG} chrome: 1 of Chrome's 2 processes outlived the kill by 1.5 s: ${gpu.pid} gpu-process; before it, Chrome listed ${browser.pid} browser, ${gpu.pid} gpu-process; by its profile, left: ${gpu.pid} main; `)
         expect(line).toMatch(/ GB free/)
@@ -157,7 +168,7 @@ describe("closing a run", () => {
         const began = Date.now()
         const closing = new Closing()
         await discard(child, profile, closing, { known: { failed: "the browser's socket did not open in 5 s" }, killWith: NEVER_RETURNS, timeoutMs: 1500 })
-        expect(Date.now() - began, "the close waited on a kill that never returns").toBeLessThan(10_000)
+        expect(Date.now() - began, "the close waited on a kill that never returns").toBeLessThan(closeCeiling(1500, 2))
         const line = closing.line()!
         expect(line).toMatch(new RegExp(`^${HUNG} chrome: node(\\.exe)? of ${child.pid} did not return in 1\\.5 s; before it, Chrome's own list could not be asked \\(the browser's socket did not open in 5 s\\); by its profile, left: `))
         expect(fs.existsSync(profile), "the profile is still deleted after a hung kill").toBe(false)

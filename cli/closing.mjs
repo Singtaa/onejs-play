@@ -131,13 +131,19 @@ function processLister(marker) {
 }
 
 /**
+ * How long `left` waits for the process list: longer on Windows, where a cold
+ * PowerShell asking Get-CimInstance has run past 10 s on windows-latest.
+ */
+export const LEFT_MS = process.platform === "win32" ? 15_000 : 10_000
+
+/**
  * The processes still running whose command line names `marker`, a run's
  * profile folder, which every process of its Chrome is given: what a kill
  * left. Each is its pid and its kind (Chrome's --type, "main" for the
  * browser process itself). `lister` and `timeoutMs` stand in for the
  * platform's own in tests.
  */
-export function left(marker, { lister = processLister(marker), timeoutMs = process.platform === "win32" ? 15_000 : 10_000 } = {}) {
+export function left(marker, { lister = processLister(marker), timeoutMs = LEFT_MS } = {}) {
     const rows = listed(lister, timeoutMs)
     if (rows.failed) return `could not be listed (${rows.failed})`
     const found = rows.out.split("\n").map((row) => row.trim()).filter((row) => row !== "" && row.includes(marker))
