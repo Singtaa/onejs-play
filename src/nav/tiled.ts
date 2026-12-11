@@ -29,7 +29,8 @@
  */
 
 import type { Vec3 } from "../models"
-import { NAV_DEFAULTS, buildNavTile, floorOf, loadRecast, navConfig, navNodes, navReach, NavScratch, type Nav, type NavOptions, type NavSolid, type Recast } from "./nav"
+import { NAV_DEFAULTS, buildNavTile, floorOf, loadRecast, navConfig, navNodes, navReach, NavScratch, rcConfigFields, type Nav, type NavOptions, type NavSolid, type Recast } from "./nav"
+import { navPool, type NavPool, type TileResult } from "./threads"
 
 /** Where `block` and `mark` change the floor: a box, turned about y by `yaw` degrees. */
 export interface NavBox {
@@ -73,8 +74,19 @@ export interface TiledNav extends Nav {
      * `budget: 0` to keep the timing yours.
      */
     update(ms?: number): number
-    /** Tiles waiting to be rebuilt. */
+    /**
+     * Tiles waiting to be rebuilt: stale, or being built off the main thread. Where the host has threads (a browser),
+     * a budgeted `update(ms)` hands tiles to them and puts each in when it is back, at an update, in the order they
+     * were handed out: the navmesh is the one the main thread builds (threads.ts). `update(Infinity)` builds every
+     * tile here, at once, as it always has.
+     */
     readonly pending: number
+    /**
+     * Builds every pending tile without holding the main thread: on threads where the host has them, putting each in
+     * as it comes back, else a few milliseconds at a time with a turn between. Resolves when none is pending. The
+     * navmesh is the one `update(Infinity)` would build now.
+     */
+    build(): Promise<void>
     /** Tiles built. */
     readonly tiles: number
     /** Tile edge, metres. */
@@ -152,6 +164,9 @@ export const navClock = { now: (): number => performance.now() }
 /** The default frame budget, milliseconds. */
 export const NAV_BUDGET = 1
 
+/** `build`'s milliseconds of main-thread work before it waits: on a thread's tile, or a turn when none is out. */
+const BUILD_SLICE_MS = 8
+
 /** 2^12 tiles and 2^10 polygons a tile share Detour's 22 bits of a polygon id. */
 const TILE_BITS = 12
 const POLY_BITS = 22 - TILE_BITS
@@ -165,6 +180,30 @@ interface Entry {
     tiles: number[]
     /** Its triangles and solid, hashed once when read: a tile's hash is the sum of its bodies'. */
     hash: TileHash
+}
+
+/** What a tile is built from, gathered when it was handed out. */
+interface Gathered {
+    verts: number[]
+    tris: number[]
+    bmin: [number, number, number]
+    bmax: [number, number, number]
+    solids: NavSolid[]
+}
+
+/**
+ * One stale tile taken up by an update, put into the navmesh in turn: dropped (no body over it now), or built from
+ * `g` (null: found empty) to hold `hash`. The main thread's order is the queue's, however the builds come back.
+ */
+interface Job {
+    k: number
+    drop: boolean
+    hash: TileHash
+    g: Gathered | null
+    marks: Mark[]
+    /** Handed to a thread. Its answer once back, null when the thread was lost; undefined while out. */
+    sent: boolean
+    result?: TileResult | null
 }
 
 interface Mark {
@@ -310,6 +349,12 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
     private readonly areas = new Map<string, number>()
     private readonly unwatch: () => void
     private gone = false
+    /** Tiles taken up and not yet in the navmesh, in the order they go in; each tile's last of them. */
+    private readonly queue: Job[] = []
+    private readonly latest = new Map<number, Job>()
+    /** The threads, once up (null until then, and where there are none), and this nav's id there, which holds its config. */
+    private pool: NavPool | null = null
+    private poolNav = 0
 
     constructor(private readonly R: Recast, private readonly source: NavSource<B>, o: TiledNavOptions) {
         const radius = o.radius ?? NAV_DEFAULTS.radius
@@ -337,6 +382,13 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         this.scratch = new NavScratch(R)
         this.ends = navReach(radius, height)
         this.height = height
+        // After the module is in, so the threads are given the module this host compiled. Started once for every nav, in
+        // the background: until it is up, tiles are built here.
+        void navPool().then((pool) => {
+            if (pool === null || this.gone) return
+            this.poolNav = pool.addNav(rcConfigFields(this.config))
+            this.pool = pool
+        })
         this.unwatch = source.watch((b) => {
             if (b === null) this.rescan = true
             else this.changed.add(b)
@@ -346,7 +398,23 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
     get disposed(): boolean { return this.gone }
     get pending(): number {
         if (!this.gone) this.settle()
-        return this.stale.size
+        return this.stale.size + this.queue.length
+    }
+
+    /** Resolves when a tile out on a thread is back (any nav's), for an update to put in; at once when none of this nav's is out. */
+    private arrival(): Promise<void> {
+        if (this.gone || this.pool === null || !this.queue.some((j) => j.sent && j.result === undefined)) return Promise.resolve()
+        return this.pool.arrival()
+    }
+
+    async build(): Promise<void> {
+        this.live()
+        while (!this.gone && this.pending > 0) {
+            this.update(BUILD_SLICE_MS)
+            if (this.gone || this.pending === 0) return
+            if (this.queue.some((j) => j.sent && j.result === undefined)) await this.arrival()
+            else await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 0))
+        }
     }
     get tiles(): number { return this.built.size }
     get kept(): KeptTiles | null { return this.keptAnswer }
@@ -423,27 +491,67 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         this.live()
         const start = navClock.now()
         this.settle()
-        if (!(ms > 0)) return this.stale.size
+        if (!(ms > 0)) return this.stale.size + this.queue.length
+        // Infinity is all of it now, so here: a caller may loop on pending with no turn for a thread to answer.
+        const pool = ms !== Infinity && this.pool !== null && this.pool.threads > 0 ? this.pool : null
         let n = 0
-        for (const k of this.stale) {
-            // At least one a call, so a frame always gets somewhere, then while the time lasts.
-            if (n++ > 0 && navClock.now() - start >= ms) break
-            this.stale.delete(k)
-            this.buildTile(k)
+        if (pool === null) {
+            // What was handed out goes in first, each built here if it is not back: the order is kept either way.
+            while (this.queue.length > 0) this.commit(this.queue.shift()!)
+            for (const k of this.stale) {
+                // At least one a call, so a frame always gets somewhere, then while the time lasts.
+                if (n++ > 0 && navClock.now() - start >= ms) break
+                this.stale.delete(k)
+                const job = this.takeUp(k)
+                if (job !== null) this.commit(job)
+            }
+        } else {
+            this.commitBack()
+            // Enough out to keep every thread busy until the next update, and no more: a tile is gathered when handed out.
+            const most = pool.threads * 4
+            for (const k of this.stale) {
+                if (this.queue.length >= most) break
+                if (n++ > 0 && navClock.now() - start >= ms) break
+                this.stale.delete(k)
+                const job = this.takeUp(k)
+                if (job === null) continue
+                this.queue.push(job)
+                this.latest.set(k, job)
+                if (job.g !== null) this.send(pool, job)
+            }
+            this.commitBack()
         }
         this.fitQuery()
-        return this.stale.size
+        return this.stale.size + this.queue.length
+    }
+
+    /** The queue's head while it is back (or never went out), into the navmesh. */
+    private commitBack(): void {
+        while (this.queue.length > 0 && (!this.queue[0]!.sent || this.queue[0]!.result !== undefined)) this.commit(this.queue.shift()!)
+    }
+
+    private send(pool: NavPool, job: Job): void {
+        const g = job.g!, [tx, tz] = unkey(job.k)
+        job.sent = pool.build(this.poolNav, {
+            x: tx, z: tz, maxPolys: 1 << POLY_BITS,
+            // Float32Array.from rounds each as the heap's float view would on the main thread.
+            verts: Float32Array.from(g.verts), tris: Int32Array.from(g.tris), bmin: g.bmin, bmax: g.bmax,
+            solids: g.solids.map((s) => ({ poly: [...s.poly], ymin: s.ymin, ymax: s.ymax })),
+            areas: job.marks.map((m) => ({ poly: m.poly, hmin: m.hmin, hmax: m.hmax, area: m.area })),
+        }, (result) => { job.result = result })
     }
 
     // ---------- one tile ----------
 
-    private buildTile(k: number): void {
-        const R = this.R, [tx, tz] = unkey(k)
+    /**
+     * A stale tile taken up: what goes into the navmesh for it, or null when it is to stay as it is. Asked against what
+     * it will hold once the queue is in, which is what it holds when it would have been built here.
+     */
+    private takeUp(k: number): Job | null {
         const bodies = this.byTile.get(k)
         if (bodies === undefined || bodies.size === 0) {
             this.byTile.delete(k)
-            this.dropTile(k)
-            return
+            return { k, drop: true, hash: [0, 0], g: null, marks: [], sent: false }
         }
         // What the tile is built from: its bodies, each hashed once when read, and its marks.
         const marks = [...this.marksByTile.get(k) ?? []]
@@ -457,16 +565,36 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         }
         // Asked to build from what it was built from, built or found empty: nothing to do, not even reading its triangles.
         // A mark added and taken away, a body made again the same, or a kept tile the world still matches.
-        const held = this.held.get(k)
-        if (held !== undefined && held[0] === hash[0] && held[1] === hash[1]) return
-        this.dropTile(k)
-        const g = this.gather(k, bodies)
+        const last = this.latest.get(k)
+        const held = last !== undefined ? (last.drop ? undefined : last.hash) : this.held.get(k)
+        if (held !== undefined && held[0] === hash[0] && held[1] === hash[1]) return null
         // Geometry in the apron alone makes no polygons: empty, and known to be.
-        this.held.set(k, hash)
+        return { k, drop: false, hash, g: this.gather(k, bodies), marks, sent: false }
+    }
+
+    /** A taken tile into the navmesh: its old tile out, and the new one in, built off the main thread or here now. */
+    private commit(job: Job): void {
+        const R = this.R, k = job.k, [tx, tz] = unkey(k)
+        if (this.latest.get(k) === job) this.latest.delete(k)
+        this.dropTile(k)
+        if (job.drop) return
+        this.held.set(k, job.hash)
+        const g = job.g
         if (g === null) return
         try {
-            const data = buildNavTile(R, this.ctx, this.config, g.verts, g.tris, g.bmin, g.bmax, g.solids, marks, { x: tx, z: tz, maxPolys: 1 << POLY_BITS })
-            if (data === null) return
+            let data: any
+            // A thread's tile when it built one; built here when it is not back, the thread was lost, or the thread's
+            // build failed: a failure is then this thread's own, said as the main thread says it.
+            const back = job.sent ? job.result : undefined
+            if (back !== undefined && back !== null && "bytes" in back) {
+                if (back.bytes === null) return
+                // Detour frees a tile's data with the tile (DT_TILE_FREE_DATA), so the bytes go into Recast's own memory.
+                data = new R.UnsignedCharArray()
+                data.copy(back.bytes)
+            } else {
+                data = buildNavTile(R, this.ctx, this.config, g.verts, g.tris, g.bmin, g.bmax, g.solids, job.marks, { x: tx, z: tz, maxPolys: 1 << POLY_BITS })
+                if (data === null) return
+            }
             const added = this.navMesh.addTile(data, R.Detour.DT_TILE_FREE_DATA, 0)
             // The navmesh owns the bytes now and frees them with the tile; let go of the wrapper alone.
             data.raw.isView = true
@@ -483,7 +611,7 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
     }
 
     /** The triangles that reach into a tile and its apron, or null when none reaches inside the tile proper. */
-    private gather(k: number, bodies: Set<B>): { verts: number[], tris: number[], bmin: [number, number, number], bmax: [number, number, number], solids: NavSolid[] } | null {
+    private gather(k: number, bodies: Set<B>): Gathered | null {
         const [tx, tz] = unkey(k)
         const w = this.tileSize, apron = this.border * this.cs
         const ix0 = tx * w, ix1 = (tx + 1) * w, iz0 = tz * w, iz1 = (tz + 1) * w
@@ -823,6 +951,9 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
         if (this.gone) return
         this.gone = true
         this.unwatch()
+        this.queue.length = 0
+        this.latest.clear()
+        this.pool?.dropNav(this.poolNav)
         this.scratch.free()
         this.query.destroy()
         this.navMesh.destroy()

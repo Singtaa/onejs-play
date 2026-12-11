@@ -346,6 +346,26 @@ export function navConfig(R: Recast, cs: number, o: NavOptions, extra: { tileSiz
     return c
 }
 
+/** Every field of a Recast config but its bounds, as plain numbers: what a worker makes the same config from (rcConfigFrom). */
+export const RC_CONFIG_FIELDS = ["width", "height", "tileSize", "borderSize", "cs", "ch", "walkableSlopeAngle", "walkableHeight", "walkableClimb",
+    "walkableRadius", "maxEdgeLen", "maxSimplificationError", "minRegionArea", "mergeRegionArea", "maxVertsPerPoly", "detailSampleDist",
+    "detailSampleMaxError"] as const
+
+export type RcConfigFields = Record<(typeof RC_CONFIG_FIELDS)[number], number>
+
+export function rcConfigFields(c: any): RcConfigFields {
+    const out = {} as RcConfigFields
+    for (const name of RC_CONFIG_FIELDS) out[name] = c[name]
+    return out
+}
+
+/** The config rcConfigFields read, made again in another Recast: each field set as read, so each holds the same bits. */
+export function rcConfigFrom(R: Recast, f: RcConfigFields): any {
+    const c = new R.Raw.Module.rcConfig()
+    for (const name of RC_CONFIG_FIELDS) c[name] = f[name]
+    return c
+}
+
 /**
  * A navigation mesh over these triangles, which must face up where they are
  * floor, with no floor inside `solids`. One tile over all of them.

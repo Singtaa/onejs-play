@@ -66,11 +66,26 @@ export function setWasmBase(url: string | null): void {
 
 /** The address a module is fetched from on this host, or null when there is nowhere to fetch it. */
 export function wasmUrl(info: WasmModuleInfo): string | null {
-    const file = `${info.name}-${info.version}.wasm`
+    return wasmFolderUrl(`${info.name}-${info.version}.wasm`)
+}
+
+/** The address of a file shipped beside the modules (a worker's script), or null when there is nowhere to fetch it. */
+export function wasmFolderUrl(file: string): string | null {
     if (base !== null) return `${base}/${file}`
     const streaming = typeof globalThis.__streamingAssetsPath === "string" ? globalThis.__streamingAssetsPath as string : null
     if (streaming === null || !streaming.includes("://")) return null
     return `${streaming}/onejs/assets/@ojplay/wasm/${file}`
+}
+
+const compiled = new Map<string, unknown>()
+
+/**
+ * The compiled module this host instantiated a module from, handed over or fetched, for a worker to instantiate
+ * again (a WebAssembly.Module is posted to a worker as it is). Null before it was instantiated here, and on a host
+ * that links it natively: there is no module to post.
+ */
+export function wasmModuleOf(name: string): unknown {
+    return compiled.get(name) ?? null
 }
 
 /** Instantiates one of oj's modules from wherever this host keeps it. */
@@ -90,7 +105,10 @@ export async function instantiateWasm(info: WasmModuleInfo, imports: WasmImports
     }
 
     const module = handed.get(info.name)
-    if (module !== undefined) return (await WA.instantiate(module, imports)).exports
+    if (module !== undefined) {
+        compiled.set(info.name, module)
+        return (await WA.instantiate(module, imports)).exports
+    }
 
     const url = wasmUrl(info)
     if (url === null) {
@@ -99,6 +117,8 @@ export async function instantiateWasm(info: WasmModuleInfo, imports: WasmImports
     // fetch through globalThis: a OneJS app typechecks with no DOM library, and every host here has one.
     const response = await globalThis.fetch(url)
     if (!response.ok) throw new Error(`[oj] ${info.name} ${info.version}: ${url} answered ${response.status}`)
-    const { instance } = await WA.instantiate(await response.arrayBuffer(), imports)
-    return instance.exports
+    // Compiled, then instantiated: the same as instantiating the bytes, with the module kept for a worker (wasmModuleOf).
+    const made = await WA.compile(await response.arrayBuffer())
+    compiled.set(info.name, made)
+    return (await WA.instantiate(made, imports)).exports
 }
