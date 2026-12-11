@@ -78,11 +78,14 @@ const HELP = `usage: ${COMMAND} <command> [options]
                           --window <w,h>  browser size in CSS pixels (default 960,540)
                           --gpu           headless on the machine's GPU instead of the software
                                           rasteriser: for how fast 3D runs, not for pixels
+                          --port <n>      serve on this port (default: a free one). The browser
+                                          keeps a cart's store per origin, port included, so a
+                                          warm load needs the same port
   test [script.mjs]     run, then call the script's default export with the cart (with no
                           script, let it run --for seconds, default 2); fails on a console error,
                           an asset the site would not serve, or a row whose controls are out of
                           line or crowded
-                          --headed, --window, --for, --gpu as above; with no --window, the
+                          --headed, --window, --for, --gpu, --port as above; with no --window, the
                           size the script exports as export const window = [w, h]
   bake [script.mjs]     run the cart on this machine's GPU (with a script, drive it first, as test
                           does), wait for every scene.bake(name) to end, and write each light file
@@ -255,7 +258,7 @@ async function main() {
             return typecheck(root)
         case "run": {
             const headed = flags.headed === true
-            const game = await start(root, { headless: !headed, gpu: flags.gpu === true, window: size, runtime: flags.runtime && String(flags.runtime), say })
+            const game = await start(root, { headless: !headed, gpu: flags.gpu === true, window: size, runtime: flags.runtime && String(flags.runtime), port: flags.port === undefined ? 0 : Number(flags.port), say })
             // Each distinct line once: Unity repeats its AudioContext warning
             // on every frame until a gesture.
             const seen = new Set()
@@ -311,7 +314,7 @@ async function main() {
                 process.once("SIGINT", on)
                 process.once("SIGTERM", on)
             })
-            const game = await start(root, { headless: flags.headed !== true, gpu: flags.gpu === true, window, runtime: flags.runtime && String(flags.runtime), say })
+            const game = await start(root, { headless: flags.headed !== true, gpu: flags.gpu === true, window, runtime: flags.runtime && String(flags.runtime), port: flags.port === undefined ? 0 : Number(flags.port), say })
             try {
                 const play = (async () => {
                     const ms = await game.ready()

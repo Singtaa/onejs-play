@@ -31,6 +31,7 @@ import { setPressCheck } from "./share"
 import { createPressProbe } from "./over-ui"
 import { setAssetBase } from "./asset"
 import { setPlayContext, type PlayContext } from "./play"
+import { setCartIdentity, type CartIdentity } from "./store"
 import { setInputBackend } from "onejs-unity/input"
 import { setFrameClock } from "onejs-react"
 
@@ -162,6 +163,12 @@ export interface RuntimeOptions {
      */
     play?: PlayContext
     /**
+     * Which cart this is and which build of it (its built bundle's hash), for
+     * the cart's `store`: its name, and the build its keys are under. Absent,
+     * the store is "local" and its build-scoped view keeps nothing (store.ts).
+     */
+    cart?: CartIdentity
+    /**
      * Where input comes from.
      *
      * "container" installs the browser-fed backend, which is right when
@@ -245,6 +252,7 @@ export function createRuntime(options: RuntimeOptions): ContainerRuntime {
     setPressCheck(options.inputSource !== "host" ? () => input.activated() : null)
     setAssetBase(options.assetBase ?? null)
     setPlayContext(options.play ?? null)
+    setCartIdentity(options.cart ?? null)
 
     const time: TimeState = { now: 0, dt: 0, realDt: 0, frame: 0 }
 
@@ -397,6 +405,7 @@ export function createRuntime(options: RuntimeOptions): ContainerRuntime {
             setPressCheck(null)
             setAssetBase(null)
             setPlayContext(null)
+            setCartIdentity(null)
             if (current === oj) {
                 current = null
                 setFrameClock(null)

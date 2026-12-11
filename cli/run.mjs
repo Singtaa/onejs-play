@@ -342,7 +342,7 @@ function findExpression(spec) {
  * Resolves to a started Game; the caller closes it. `light` gives the page a
  * light host, for `ojplay bake`.
  */
-export async function start(root, { headless = true, gpu = false, window: size, runtime: pinned, light = false, say = () => {} } = {}) {
+export async function start(root, { headless = true, gpu = false, window: size, runtime: pinned, light = false, port = 0, say = () => {} } = {}) {
     const built = await build(root)
     say(`built ${built.entry}: ${(built.code.length / 1024).toFixed(1)} KB`)
     for (const w of built.warnings) say(`warning: ${w}`)
@@ -361,7 +361,7 @@ export async function start(root, { headless = true, gpu = false, window: size, 
     // served the newest one kept here (pipelines.mjs). SwiftShader's would be
     // a software adapter's, so a headless run without --gpu records nothing.
     const record = !headless || gpu
-    const server = await serve({ runtime, root, manifest, bundle: () => server.bundle, site, refused: (reason) => say(`404 ${reason}`), fetchStreaming: streamingFetcher(site, runtimeVersion), light, record, pipelines: (key) => newestSet(root, key) })
+    const server = await serve({ runtime, root, manifest, bundle: () => server.bundle, site, port, refused: (reason) => say(`404 ${reason}`), fetchStreaming: streamingFetcher(site, runtimeVersion), light, record, pipelines: (key) => newestSet(root, key) })
     server.bundle = built.code
     server.record = record
     say(`serving ${server.url}`)

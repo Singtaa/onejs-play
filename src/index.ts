@@ -221,6 +221,10 @@ export { isOnline, worldUrl } from "./play"
 export { share, copy } from "./share"
 export type { ShareData, ShareOptions, ShareResult, CopyResult } from "./share"
 
+// What a cart made once, kept across loads: per cart, per build by default, under a cap (store.ts).
+export { store } from "./store"
+export type { CartStore, StoreView } from "./store"
+
 export { Link } from "./link"
 export type { LinkProps } from "./link"
 
