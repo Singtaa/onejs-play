@@ -29,8 +29,17 @@ export default async function (game) {
     console.log("NATIVE " + JSON.stringify(native))
     if (native.error) throw new Error(native.error)
     // The browser's order: an await resumes before the next due callback runs.
-    const worst = Math.max(...cart.awaitBeside, ...cart.chainBeside)
-    if (worst > 1) throw new Error(`an await beside an 8 ms callback took ${worst.toFixed(1)} ms; the browser's own timers give ${Math.max(...native.awaitBeside, ...native.chainBeside).toFixed(2)} ms`)
+    // Run in the wrong order, every await waits out the 8 ms neighbour; a
+    // busy runner holds up one sample by a millisecond or two (2.4 ms with
+    // the page stalled 285 ms, ubuntu-latest, 11 Dec), never all of them.
+    // So one sample fails at half the neighbour, and the typical one at 1 ms.
+    const samples = [...cart.awaitBeside, ...cart.chainBeside]
+    const nativeWorst = Math.max(...native.awaitBeside, ...native.chainBeside).toFixed(2)
+    const worst = Math.max(...samples)
+    if (worst >= 4) throw new Error(`an await beside an 8 ms callback took ${worst.toFixed(1)} ms; the browser's own timers give ${nativeWorst} ms`)
+    const sorted = [...samples].sort((x, y) => x - y)
+    const typical = (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2
+    if (typical > 1) throw new Error(`the typical await beside an 8 ms callback took ${typical.toFixed(1)} ms; the browser's own timers give ${nativeWorst} ms`)
     // The container's 4 ms budget a frame for timers: ten 2 ms jobs due at
     // once spread over frames, two or three a frame, not ten in one.
     if (cart.sliced.jobsInOneFrame > 3) throw new Error(`${cart.sliced.jobsInOneFrame} of ten 2 ms timers ran in one frame; the budget allows two or three`)
