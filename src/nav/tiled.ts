@@ -167,6 +167,15 @@ export const NAV_BUDGET = 1
 /** `build`'s milliseconds of main-thread work before it waits: on a thread's tile, or a turn when none is out. */
 const BUILD_SLICE_MS = 8
 
+/**
+ * Tiles out on each thread at once. An answer waits for the main thread to take it (a web player's loading frames run
+ * 30 to 80 ms), so a thread with few queued sits idle meanwhile: at 4 a thread primoeden's cold boot built 2,064 tiles
+ * on 4 threads at about 600 a second with 10.5 out (PC, 9.9.241, round trips 11 to 16 ms for a ~1.3 ms build). Node,
+ * 4 threads, 576 tiles, the main thread busy 30 ms a frame: 4 gave 479 a second, 16 gave 1,130, 64 gave 1,269.
+ * Each out tile holds its gathered input (verts, tris) until it is back.
+ */
+const TILES_OUT_PER_THREAD = 16
+
 /** 2^12 tiles and 2^10 polygons a tile share Detour's 22 bits of a polygon id. */
 const TILE_BITS = 12
 const POLY_BITS = 22 - TILE_BITS
@@ -507,8 +516,8 @@ class TiledNavImpl<B extends object> implements TiledNavInternal {
             }
         } else {
             this.commitBack()
-            // Enough out to keep every thread busy until the next update, and no more: a tile is gathered when handed out.
-            const most = pool.threads * 4
+            // Enough out to keep every thread busy while its answers wait for the main thread: a tile is gathered when handed out.
+            const most = pool.threads * TILES_OUT_PER_THREAD
             for (const k of this.stale) {
                 if (this.queue.length >= most) break
                 if (n++ > 0 && navClock.now() - start >= ms) break
