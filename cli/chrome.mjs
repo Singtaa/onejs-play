@@ -464,12 +464,12 @@ const CONTEXT_CALLS = new Set(["Browser.grantPermissions", "Browser.resetPermiss
  * taskkill /T /F on Windows, the process group elsewhere.
  *
  * In tests, `end` stands in for ending one process, `killWith` for taskkill,
- * and `timeoutMs` for CLOSE_MS.
+ * `lister` for the process list `left` reads, and `timeoutMs` for CLOSE_MS.
  */
-export async function discard(child, profile, closing = new Closing(), { known = null, end = endProcess, killWith = null, timeoutMs = CLOSE_MS, keep = false } = {}) {
+export async function discard(child, profile, closing = new Closing(), { known = null, end = endProcess, killWith = null, lister = undefined, timeoutMs = CLOSE_MS, keep = false } = {}) {
     atExit.delete(child)
     unwatch(child)
-    await closing.stepAsync("chrome", () => kill(child, profile, { known, end, killWith, timeoutMs }))
+    await closing.stepAsync("chrome", () => kill(child, profile, { known, end, killWith, lister, timeoutMs }))
     if (!keep) await closing.stepAsync("profile", () => removeWithin(profile, timeoutMs))
 }
 
@@ -598,7 +598,7 @@ function endProcess(pid) {
     try { process.kill(pid, "SIGKILL") } catch (error) { if (error.code !== "ESRCH") throw error }
 }
 
-async function kill(child, profile, { known, end, killWith, timeoutMs }) {
+async function kill(child, profile, { known, end, killWith, lister, timeoutMs }) {
     if (!child?.pid) return
     const list = known?.list ?? null
     const tree = [{ id: child.pid, type: "browser" }, ...(list ?? []).filter((p) => p.id !== child.pid)]
@@ -626,7 +626,7 @@ async function kill(child, profile, { known, end, killWith, timeoutMs }) {
     const named = (ps) => ps.map((p) => `${p.id} ${p.type}${p.refused ? ` (its kill: ${p.refused})` : ""}`).join(", ")
     if (outlived.length > 0) said.push(`${outlived.length} of ${list === null ? "the" : "Chrome's"} ${tree.length} processes outlived the kill by ${timeoutMs / 1000} s: ${named(outlived)}`)
     said.push(list === null ? `before it, Chrome's own list could not be asked (${known?.failed ?? "no browser to ask"})` : `before it, Chrome listed ${named(tree)}`)
-    throw new Hung(`${said.join("; ")}; by its profile, left: ${left(profile)}; ${memory()}`)
+    throw new Hung(`${said.join("; ")}; by its profile, left: ${left(profile, { lister })}; ${memory()}`)
 }
 
 /** A CDP session on one page, with the console kept. */

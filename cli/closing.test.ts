@@ -15,6 +15,13 @@ function neverDies(profile: string) {
 /** A command that never returns, as taskkill, tasklist and PowerShell did not while a stalled Chrome held windows-latest (22 Nov). */
 const NEVER_RETURNS: [string, string[]] = [process.execPath, ["-e", "setInterval(() => {}, 1000)"]]
 
+/**
+ * A process list that prints `rows`, in place of the machine's own (left): on
+ * windows-latest a cold PowerShell listing took 15 s and more (10 and 11 Dec),
+ * failing these tests on its time and on its answer.
+ */
+const lists = (...rows: string[]): [string, string[]] => [process.execPath, ["-e", `process.stdout.write(${JSON.stringify(rows.join("\n"))})`]]
+
 /** Resolves once `child` is running, failing the test if it has already gone, so a test of what outlives a kill never measures nothing. */
 async function running(child: ReturnType<typeof neverDies>) {
     await new Promise((resolve) => setTimeout(resolve, 300))
@@ -152,10 +159,12 @@ describe("closing a run", () => {
         const end = (pid: number) => { if (pid === browser.pid) process.kill(pid, "SIGKILL") }
         const began = Date.now()
         const closing = new Closing()
-        await discard(browser, profile, closing, { known: { list: tree }, end, timeoutMs: 1500 })
+        // The list names the GPU process as Chrome's command line would, so the line can only read "gpu-process" from this list.
+        const lister = lists(`${gpu.pid} chrome --type=gpu-process --user-data-dir=${profile}`)
+        await discard(browser, profile, closing, { known: { list: tree }, end, lister, timeoutMs: 1500 })
         expect(Date.now() - began, "the close waited on a process that does not die").toBeLessThan(closeCeiling(1500))
         const line = closing.line()!
-        expect(line).toContain(`${HUNG} chrome: 1 of Chrome's 2 processes outlived the kill by 1.5 s: ${gpu.pid} gpu-process; before it, Chrome listed ${browser.pid} browser, ${gpu.pid} gpu-process; by its profile, left: ${gpu.pid} main; `)
+        expect(line).toContain(`${HUNG} chrome: 1 of Chrome's 2 processes outlived the kill by 1.5 s: ${gpu.pid} gpu-process; before it, Chrome listed ${browser.pid} browser, ${gpu.pid} gpu-process; by its profile, left: ${gpu.pid} gpu-process; `)
         expect(line).toMatch(/ GB free/)
         expect(closingHung(`[ojplay] ${line}`)).not.toBe(null)
     }, 30_000)
@@ -167,7 +176,7 @@ describe("closing a run", () => {
         await running(child)
         const began = Date.now()
         const closing = new Closing()
-        await discard(child, profile, closing, { known: { failed: "the browser's socket did not open in 5 s" }, killWith: NEVER_RETURNS, timeoutMs: 1500 })
+        await discard(child, profile, closing, { known: { failed: "the browser's socket did not open in 5 s" }, killWith: NEVER_RETURNS, lister: lists(), timeoutMs: 1500 })
         expect(Date.now() - began, "the close waited on a kill that never returns").toBeLessThan(closeCeiling(1500, 2))
         const line = closing.line()!
         expect(line).toMatch(new RegExp(`^${HUNG} chrome: node(\\.exe)? of ${child.pid} did not return in 1\\.5 s; before it, Chrome's own list could not be asked \\(the browser's socket did not open in 5 s\\); by its profile, left: `))
