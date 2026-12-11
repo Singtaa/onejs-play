@@ -13,7 +13,6 @@ import { navClock, type TiledNav } from "../tiled"
 import { navPool, setNavThreads, type NavThreadHost } from "../threads"
 import { TILE_WORKER_FILE, TILE_WORKER_SHA256, TILE_WORKER_SOURCES } from "../tile-worker.version"
 import { hill, hills } from "./hills"
-// @ts-expect-error a plain .mjs beside the build script
 import { sourcesHash } from "../../../scripts/nav-worker-sources.mjs"
 import { createHash } from "node:crypto"
 

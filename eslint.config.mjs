@@ -10,7 +10,7 @@ import tseslint from "typescript-eslint"
 export default tseslint.config(
     {
         // fixtures/ is scanner input for the Tailwind tests, not code.
-        ignores: ["node_modules/", "**/*.d.ts", "**/fixtures/"],
+        ignores: ["node_modules/", "**/*.d.ts", "**/fixtures/", "assets/"],
     },
     js.configs.recommended,
     ...tseslint.configs.recommended,
