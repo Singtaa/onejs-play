@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import fs from "node:fs"
+import http from "node:http"
 import path from "node:path"
 import os from "node:os"
 import { findChrome, launch } from "./chrome.mjs"
@@ -69,4 +70,36 @@ describe.skipIf(process.platform === "win32")("a start that reads the port file 
             }
         }, 120_000)
     }
+})
+
+/**
+ * A kept profile (launch's `profile`): what a page stores on one launch is
+ * there on the next, as the cart store needs. A headless page used to open
+ * off the record whatever the profile, so its storage lived in memory and
+ * every launch started empty (Win 004, 11 Dec 2026).
+ */
+describe("a kept profile", () => {
+    it("keeps what a page stored for the next launch, and is not removed", async () => {
+        const server = http.createServer((_, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<!doctype html><title>kept</title>") })
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+        const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`
+        const profile = path.join(makeTemp("oj-kept-profile-test-"), "profile")
+        const visit = async (expression: string) => {
+            const browser = await launch({ profile })
+            try {
+                await browser.navigate(url)
+                return await browser.eval(`new Promise((resolve) => { const go = () => resolve(${expression}); document.readyState === "complete" ? go() : addEventListener("load", go) })`)
+            } finally {
+                await browser.close()
+            }
+        }
+        try {
+            expect(await visit(`(localStorage.setItem("kept", "yes"), localStorage.getItem("kept"))`)).toBe("yes")
+            expect(fs.existsSync(profile)).toBe(true)
+            expect(await visit(`localStorage.getItem("kept")`)).toBe("yes")
+        } finally {
+            server.close()
+            fs.rmSync(path.dirname(profile), { recursive: true, force: true })
+        }
+    }, 120_000)
 })

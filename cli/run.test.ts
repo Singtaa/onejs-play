@@ -39,6 +39,20 @@ describe("starting a game", () => {
     })
 })
 
+describe("a kept browser profile", () => {
+    it("is refused without a fixed port, before anything starts", async () => {
+        const { launch } = await import("./chrome.mjs")
+        await expect(start(STARTER, { runtime: "1.0.51", profile: "/tmp/kept" })).rejects.toThrow(/a kept browser profile needs a fixed port/)
+        expect(launch).not.toHaveBeenCalledWith(expect.objectContaining({ profile: "/tmp/kept" }))
+    })
+
+    it("reaches launch with a fixed port", async () => {
+        const { launch } = await import("./chrome.mjs")
+        await start(STARTER, { runtime: "1.0.51", profile: "/tmp/kept", port: 5170 }).catch(() => {})
+        expect(launch).toHaveBeenCalledWith(expect.objectContaining({ profile: "/tmp/kept" }))
+    })
+})
+
 describe("a navigate that failed", () => {
     it("says whether the page was ever asked for, and when it was answered", async () => {
         const { pageRequestSaid } = await import("./run.mjs")

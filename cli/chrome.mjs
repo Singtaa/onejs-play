@@ -124,6 +124,9 @@ export const CALL_MS = 30000
  */
 export const CAPTURE_MS = 120000
 
+/** How long a kept profile's browser is given to quit by itself before it is killed (Browser.quit). */
+export const QUIT_MS = 10000
+
 /** The time a call gets when its caller names none. */
 const timeFor = (method) => method === "Page.captureScreenshot" ? CAPTURE_MS : CALL_MS
 
@@ -258,8 +261,15 @@ export function activePort(text) {
  * has: PrimoEden's greybox keeps a covered window drawing at full speed with
  * --disable-backgrounding-occluded-windows (Tachi 448baf80). Switches that
  * launch() needs to find its browser are refused.
+ *
+ * `profile` names a folder to keep instead of a fresh profile: what a page
+ * stores (IndexedDB, and so the cart store) is there for the next launch,
+ * and the page opens in the profile's own context even headless, since an
+ * off-the-record one keeps its storage in memory. Nothing removes a kept
+ * profile, and one Chrome at a time may use it. Storage belongs to the
+ * page's origin, so the page needs a fixed port too (start's `port`).
  */
-export async function launch({ headless = true, gpu = false, window = [960, 540], say = () => {}, profilePrefix = "oj-chrome-", args: extra = [] } = {}) {
+export async function launch({ headless = true, gpu = false, window = [960, 540], say = () => {}, profilePrefix = "oj-chrome-", args: extra = [], profile: kept = null } = {}) {
     // Checked before Chrome starts, so an old Node fails with the fix in hand
     // rather than "WebSocket is not defined" after starting a browser for nothing.
     if (typeof WebSocket !== "function") {
@@ -272,15 +282,17 @@ export async function launch({ headless = true, gpu = false, window = [960, 540]
     // sweeps orphans with `pkill -f <prefix>` gives its own, so the sweep
     // cannot reach another session's Chrome.
     sweepOrphans(profilePrefix, { say })
-    const profile = makeTemp(profilePrefix)
+    const keep = kept !== null
+    const profile = keep ? keptProfile(kept) : makeTemp(profilePrefix)
     const log = chromeLog(profile)
     const args = chromeArgs({ headless, window, profile, gpu, log, extra })
     const began = Date.now()
     const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`
     const child = spawn(binary, args, { stdio: ["ignore", "ignore", "pipe"], detached: process.platform !== "win32" })
-    markOwner(profile, child.pid)
-    endAtExit(child, profile)
-    watchCaller(child, profile)
+    // A kept profile carries no owner mark, so no sweep ever removes it.
+    if (!keep) markOwner(profile, child.pid)
+    endAtExit(child, keep ? null : profile)
+    watchCaller(child, keep ? "" : profile)
     let stderr = ""
     child.stderr.on("data", (d) => { stderr += d })
 
@@ -297,9 +309,10 @@ export async function launch({ headless = true, gpu = false, window = [960, 540]
         if (port === null) await sleep(100)
     }
     if (port === null) {
-        await discard(child, profile)
+        await discard(child, profile, undefined, { keep })
         const file = portText === null ? "no DevToolsActivePort" : `DevToolsActivePort ${JSON.stringify(portText)}, never whole`
-        throw new Error(`Chrome did not start (${binary}; ${file}):\n${stderr.slice(-600)}`)
+        const inUse = keep && child.exitCode !== null ? `; is another Chrome using ${profile}?` : ""
+        throw new Error(`Chrome did not start (${binary}; ${file}${inUse}):\n${stderr.slice(-600)}`)
     }
     const portMs = Date.now() - began
     let page = null
@@ -317,7 +330,7 @@ export async function launch({ headless = true, gpu = false, window = [960, 540]
     if (page === null) {
         let portNow = null
         try { portNow = fs.readFileSync(portFile, "utf8") } catch {}
-        await discard(child, profile)
+        await discard(child, profile, undefined, { keep })
         throw new Error(`Chrome started but offered no page to attach to within ${STARTUP_MS / 1000}s (port ${port} after ${seconds(portMs)}, read from ${JSON.stringify(portText)}, the file now ${JSON.stringify(portNow)}; last: ${last})`)
     }
     const pageMs = Date.now() - began
@@ -331,9 +344,10 @@ export async function launch({ headless = true, gpu = false, window = [960, 540]
     // waiting from 0.29 to 30.42 s), so Page.navigate ran out at 30 s with the
     // local server never asked or asked late. An off-the-record context keeps
     // its cookies in memory, with no store and no key to wait for. A headed
-    // `ojplay run` keeps the profile's own context, the one a person expects.
+    // `ojplay run` keeps the profile's own context, the one a person expects,
+    // and so does a kept profile, whose storage is the reason it is kept.
     let context = null
-    if (headless) {
+    if (headless && !keep) {
         try {
             ({ page, context } = await offTheRecordPage(port, deadline))
         } catch (error) {
@@ -344,8 +358,9 @@ export async function launch({ headless = true, gpu = false, window = [960, 540]
 
     // The start time, in a form a harness can read back: how close a run
     // under load comes to STARTUP_MS is the number that says whether it holds.
-    say(`chrome ${headless ? "headless" : "headed"} ${window[0]}x${window[1]} (${path.basename(binary)}), port after ${seconds(portMs)}, page after ${seconds(pageMs)}`)
+    say(`chrome ${headless ? "headless" : "headed"} ${window[0]}x${window[1]} (${path.basename(binary)}), port after ${seconds(portMs)}, page after ${seconds(pageMs)}${keep ? `, kept profile ${profile}` : ""}`)
     const browser = new Browser(child, profile, page, () => stderr, log, context)
+    browser.keepProfile = keep
     // From here the browser is ours to close: a step that fails must not
     // leave it running with nobody holding its handle.
     try {
@@ -380,6 +395,18 @@ export async function launch({ headless = true, gpu = false, window = [960, 540]
         throw e
     }
     return browser
+}
+
+/**
+ * The folder a kept profile lives in, made if it is new. A DevToolsActivePort
+ * left by its last browser names a port nobody listens on now, and a start
+ * that read it would ask that port until STARTUP_MS, so it goes first.
+ */
+function keptProfile(folder) {
+    const profile = path.resolve(folder)
+    fs.mkdirSync(profile, { recursive: true })
+    fs.rmSync(path.join(profile, "DevToolsActivePort"), { force: true })
+    return profile
 }
 
 /**
@@ -422,8 +449,8 @@ async function offTheRecordPage(port, deadline) {
 const CONTEXT_CALLS = new Set(["Browser.grantPermissions", "Browser.resetPermissions", "Browser.setPermission", "Browser.setDownloadBehavior"])
 
 /**
- * Stops Chrome and deletes its profile: every way out of a run, failed or
- * not. Each is a step of `closing`, so a run says which was slow, and neither
+ * Stops Chrome and deletes its profile, unless `keep`: every way out of a
+ * run, failed or not. Each is a step of `closing`, so a run says which was slow, and neither
  * may hold the run past CLOSE_MS: one that does not finish is said as hung,
  * with what is still running, and the run exits with its verdict.
  *
@@ -439,11 +466,11 @@ const CONTEXT_CALLS = new Set(["Browser.grantPermissions", "Browser.resetPermiss
  * In tests, `end` stands in for ending one process, `killWith` for taskkill,
  * and `timeoutMs` for CLOSE_MS.
  */
-export async function discard(child, profile, closing = new Closing(), { known = null, end = endProcess, killWith = null, timeoutMs = CLOSE_MS } = {}) {
+export async function discard(child, profile, closing = new Closing(), { known = null, end = endProcess, killWith = null, timeoutMs = CLOSE_MS, keep = false } = {}) {
     atExit.delete(child)
     unwatch(child)
     await closing.stepAsync("chrome", () => kill(child, profile, { known, end, killWith, timeoutMs }))
-    await closing.stepAsync("profile", () => removeWithin(profile, timeoutMs))
+    if (!keep) await closing.stepAsync("profile", () => removeWithin(profile, timeoutMs))
 }
 
 /**
@@ -462,7 +489,7 @@ export async function discard(child, profile, closing = new Closing(), { known =
 const atExit = new Map()
 let exitHooked = false
 
-/** Ends `child`'s browser and removes its profile when this process exits, unless it is discarded first. */
+/** Ends `child`'s browser and removes its profile (none for a kept one) when this process exits, unless it is discarded first. */
 export function endAtExit(child, profile) {
     if (!child?.pid) return
     atExit.set(child, profile)
@@ -473,7 +500,7 @@ export function endAtExit(child, profile) {
         for (const [c, p] of atExit) {
             unwatch(c)
             endGroup(c.pid)
-            try { fs.rmSync(p, { recursive: true, force: true }) } catch { /* swept by the next launch */ }
+            if (p !== null) try { fs.rmSync(p, { recursive: true, force: true }) } catch { /* swept by the next launch */ }
         }
         atExit.clear()
     })
@@ -489,7 +516,7 @@ export function endAtExit(child, profile) {
  * process group of its own too: while the caller lives it checks twice a
  * second, it leaves quietly when the browser ends first, and when the caller
  * has gone it kills the browser's group, waits up to 5 s for the browser to
- * go, and removes the profile. A close stops it first (unwatch). Mac and
+ * go, and removes the profile (a kept one is passed as ""). A close stops it first (unwatch). Mac and
  * Linux; on Windows the browser is not detached and sweepOrphans remains.
  */
 const WATCH_SCRIPT = [
@@ -497,7 +524,7 @@ const WATCH_SCRIPT = [
     `while kill -0 "$caller" 2>/dev/null; do kill -0 "$browser" 2>/dev/null || exit 0; sleep 0.5; done`,
     `kill -KILL -"$browser" 2>/dev/null`,
     `i=0; while kill -0 "$browser" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done`,
-    `rm -rf "$profile"`,
+    `[ -z "$profile" ] || rm -rf "$profile"`,
 ].join("\n")
 const watchers = new Map()
 
@@ -614,6 +641,8 @@ export class Browser {
         this.keepLog = false
         this.child = child
         this.profile = profile
+        /** A profile launch() was given to keep: the close leaves it. */
+        this.keepProfile = false
         this.page = page
         /** When this browser was attached to: what a run's CPU is divided by (cpuCost). */
         this.began = Date.now()
@@ -882,9 +911,26 @@ export class Browser {
         }
     }
 
+    /**
+     * Asks Chrome to quit and waits up to `waitMs` for it to go, for a kept
+     * profile: a kill can beat what the page stored to the disk, and the next
+     * launch then reads none of it (localStorage was seen lost that way). What
+     * happened, as a phrase; the kill that follows ends whatever is left.
+     */
+    async quit(waitMs = QUIT_MS) {
+        const socket = await this.browserSocket(Math.min(waitMs, 5000))
+        if (socket.failed) return `not asked to quit: ${socket.failed}`
+        const gone = new Promise((ok) => this.child.exitCode !== null ? ok(true) : this.child.once("exit", () => ok(true)))
+        socket.ws.send(JSON.stringify({ id: 1, method: "Browser.close" }))
+        const quit = await Promise.race([gone, sleep(waitMs).then(() => false)])
+        try { socket.ws.close() } catch { /* going anyway */ }
+        return quit ? "quit" : `still running ${waitMs / 1000} s after it was asked to quit`
+    }
+
     /** Closes Chrome, its steps recorded in `closing` (closing.mjs). */
     async close(closing = new Closing()) {
         const frames = this.ws ? await this.frames() : null
+        if (this.keepProfile) await closing.stepAsync("quit", () => this.quit())
         try { this.ws?.close() } catch { /* going anyway */ }
         // Chrome's own list, while it can still answer: what the kill ends and watches.
         let known = null
@@ -894,7 +940,7 @@ export class Browser {
             return known.failed ?? `${known.list.length} processes`
         })
         if (known.list) this.cost = cpuCost(known.list, (Date.now() - this.began) / 1000, frames)
-        await discard(this.child, this.profile, closing, { known })
+        await discard(this.child, this.profile, closing, { known, keep: this.keepProfile })
         if (this.log && !this.keepLog) {
             for (const file of [this.log.file, this.log.netlog]) {
                 try { fs.rmSync(file, { force: true, maxRetries: 3, retryDelay: 100 }) } catch { /* a locked log is not worth failing over */ }
