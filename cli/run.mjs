@@ -340,9 +340,12 @@ function findExpression(spec) {
 /**
  * Builds the folder, fetches the container, serves both and boots a browser.
  * Resolves to a started Game; the caller closes it. `light` gives the page a
- * light host, for `ojplay bake`.
+ * light host, for `ojplay bake`. `profile` is a browser profile folder to
+ * keep across runs (launch), and needs a fixed `port`: a page's storage
+ * belongs to its origin, which port 0 makes new every run.
  */
-export async function start(root, { headless = true, gpu = false, window: size, runtime: pinned, light = false, port = 0, say = () => {} } = {}) {
+export async function start(root, { headless = true, gpu = false, window: size, runtime: pinned, light = false, port = 0, profile = null, say = () => {} } = {}) {
+    if (profile !== null && port === 0) throw new Error("a kept browser profile needs a fixed port: what a page stores belongs to its origin, and port 0 gives it a new one every run")
     const built = await build(root)
     say(`built ${built.entry}: ${(built.code.length / 1024).toFixed(1)} KB`)
     for (const w of built.warnings) say(`warning: ${w}`)
@@ -368,7 +371,7 @@ export async function start(root, { headless = true, gpu = false, window: size, 
 
     let browser
     try {
-        browser = await launch({ headless, gpu, window: size ?? DEFAULT_WINDOW, say })
+        browser = await launch({ headless, gpu, window: size ?? DEFAULT_WINDOW, say, profile })
     } catch (error) {
         server.close()
         throw error
