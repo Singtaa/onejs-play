@@ -3,9 +3,9 @@
 // scene is lit and nothing here measures unlit. Lit with a grey flash, it
 // must be that grey, the light it has not got added. Unlit it must be white, and
 // unlit with a red picture made from bytes (tex.pixels) it must be red. Playing
-// a red and a blue picture as a flipbook over two seconds, three reads 0.35 s
-// apart must each be the two cross-faded in linear light, and must not all be
-// the same. Over a
+// a red and a blue picture as a flipbook over two seconds, three reads, each
+// with the scene paused so its clock is known, must each be the two cross-faded
+// in linear light, with red where that clock puts it. Over a
 // grey unlit floor, a grey quad made with blend "add" must draw the floor and
 // itself summed as light is, in linear values: 128 and 128 make 174, not 255. Then all of it under a blue fog that is
 // whole well before the quad: the floor turns blue, and the added quad must
@@ -39,7 +39,8 @@ const FLASH = 128    // the flash's grey, which the black lit quad must show
 const NEAR = 10      // levels the added quad may differ from the floor and itself summed in linear light
 const SAME = 20      // levels a faded-out added quad may leave on the fogged floor
 const FADED = 0.08   // how far a flipbook's red and blue, in linear light, may sum from 1
-const PLAYS = 20     // levels the flipbook's red must change by across three reads
+const TRACKS = 0.1   // how far a flipbook's red, in linear light, may be from where the scene's clock puts it
+const MOVES = 0.3    // seconds the scene's clock must move across the three flipbook reads
 const HALF = Math.round(255 * (1.055 * 0.5 ** (1 / 2.4) - 0.055)) // the green a white quad keeps halfway to red, in linear light
 
 async function middle(game) {
@@ -61,17 +62,10 @@ const linear = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c
 const srgb = (l) => 255 * (l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055)
 const px = (p) => p.join(", ")
 
-// The page's own frame count, beside each flipbook read: a page that drew no
-// frames between reads is frozen, which says nothing about the flipbook.
-const FRAMES = `(() => {
-    if (!globalThis.__flipFrames) {
-        const counter = { n: 0 }
-        const tick = () => { counter.n++; requestAnimationFrame(tick) }
-        requestAnimationFrame(tick)
-        globalThis.__flipFrames = counter
-    }
-    return globalThis.__flipFrames.n
-})()`
+// Red, in linear light, of a red and a blue frame cross-faded once through
+// every 2 s: falling from 1 over the first second, rising back over the next
+// (ModelBridge.Flipbook.cs).
+const flipRed = (clock) => Math.abs(1 - (((clock % 2) + 2) % 2))
 
 export default async function (game) {
     await game.until(async () => (await game.eval("typeof globalThis.meshEffects")) === "object", { what: "the effects cart", timeoutMs: 30000 })
@@ -85,14 +79,24 @@ export default async function (game) {
     await look("flashed", { flash: "#808080" })
     await look("unlit", { look: { unlit: true } })
     await look("pixels", { look: { unlit: true }, pixels: true })
-    await game.eval(FRAMES)
-    const frames = []
-    await look("flipbook", { look: { unlit: true }, flipbook: true })
-    frames.push(await game.eval(FRAMES))
+    // Each flipbook read holds the scene, so the screenshot and the clock read
+    // beside it agree. Reads at whatever times a runner manages can land half
+    // the loop apart, where red mirrors itself and three plain reads barely
+    // differ (ubuntu-latest, 11 Dec): judged against the clock, any times do.
+    const clocks = []
+    const flipRead = async (name) => {
+        await game.eval(`globalThis.meshEffects.pause(true)`)
+        await game.wait(100)
+        clocks.push(await game.eval(`globalThis.meshEffects.clock()`))
+        seen[name] = await middle(game)
+        await game.eval(`globalThis.meshEffects.pause(false)`)
+    }
+    await game.eval(`globalThis.meshEffects.show(${JSON.stringify({ look: { unlit: true }, flipbook: true })})`)
+    await game.wait(500)
+    await flipRead("flipbook")
     for (const later of ["flipbook later", "flipbook last"]) {
         await game.wait(350)
-        seen[later] = await middle(game)
-        frames.push(await game.eval(FRAMES))
+        await flipRead(later)
     }
     await look("floor", { floor: "#808080", bare: true })
     await look("added", { floor: "#808080", look: { unlit: true, blend: "add", color: "#808080" } })
@@ -115,6 +119,7 @@ export default async function (game) {
     await game.wait(500)
     seen["moved over"] = await middle(game)
     console.log("PIXELS " + JSON.stringify(seen))
+    console.log("FLIPCLOCK " + JSON.stringify(clocks))
 
     if (!(mean(seen.lit) <= DARK)) throw new Error(`a lit white quad is ${px(seen.lit)} in a scene with no light: the scene is lit, so nothing here measures unlit`)
     const [fr, fg, fb] = seen["floor in fog"]
@@ -128,8 +133,9 @@ export default async function (game) {
     for (const [fr, fg, fb] of flips) {
         if (!(fg <= DARK && Math.abs(linear(fr) + linear(fb) - 1) <= FADED)) wrong.push(`playing a red and a blue frame it is ${fr}, ${fg}, ${fb}: not the two cross-faded`)
     }
-    const reds = flips.map((p) => p[0])
-    if (!(Math.max(...reds) - Math.min(...reds) >= PLAYS)) wrong.push(`playing a red and a blue frame over 2 s, three reads 0.35 s apart are ${flips.map(px).join(" and ")}: the flipbook did not play${frames[2] > frames[0] ? `, while the page drew ${frames[2] - frames[0]} frames` : ", and the page drew no frames between them: frozen, not the flipbook"}`)
+    const at = clocks.map((c) => `${Number(c).toFixed(2)} s`).join(", ")
+    if (!(clocks[2] - clocks[0] >= MOVES)) wrong.push(`playing a red and a blue frame over 2 s, three reads at ${at} on the scene's clock are ${flips.map(px).join(" and ")}: the scene's clock did not move between the reads: frozen, not the flipbook`)
+    else if (flips.some((p, i) => !(Math.abs(linear(p[0]) - flipRed(clocks[i])) <= TRACKS))) wrong.push(`playing a red and a blue frame over 2 s, three reads at ${at} on the scene's clock are ${flips.map(px).join(" and ")} where the loop puts red at ${clocks.map((c) => Math.round(srgb(flipRed(c)))).join(", ")}: the flipbook is not playing on the scene's clock`)
     const summed = srgb(Math.min(1, linear(mean(seen.floor)) + linear(ADD)))
     if (!(Math.abs(mean(seen.added) - summed) <= NEAR)) wrong.push(`added over the floor it is ${px(seen.added)} where the floor is ${px(seen.floor)} and the two summed in linear light are ${Math.round(summed)}: not added`)
     const left = Math.max(...seen["added in fog"].map((v, i) => Math.abs(v - seen["floor in fog"][i])))

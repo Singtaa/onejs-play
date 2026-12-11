@@ -5,17 +5,18 @@ import check from "./mesh-effects.playtest.mjs"
  * A game whose screenshots' middle pixel is `pixels[the look last shown]`, told apart by what it
  * shows; the flipbook's three reads are `pixels.flipbook`, `"flipbook later"` and `"flipbook last"`.
  */
-function fake(pixels: Record<string, number[]>, frameStep = 20) {
+function fake(pixels: Record<string, number[]>, clocks: number[] = GOOD_CLOCKS) {
     let shown = ""
     let flipReads = 0
-    let frames = 0
+    let clockReads = 0
     return {
         browser: { send: async () => ({ data: "" }) },
         wait: async () => {},
         until: async (f: () => Promise<boolean>) => { if (!(await f())) throw new Error("never") },
         eval: async (code: string) => {
             if (code.includes("typeof globalThis.meshEffects")) return "object"
-            if (code.includes("__flipFrames")) return (frames += frameStep)
+            if (code.includes("meshEffects.pause(")) return undefined
+            if (code.includes("meshEffects.clock(")) return clocks[clockReads++]
             if (code.includes("getImageData")) {
                 if (shown !== "flipbook") return JSON.stringify(pixels[shown])
                 return JSON.stringify(pixels[["flipbook", "flipbook later", "flipbook last"][flipReads++]!])
@@ -43,12 +44,18 @@ function fake(pixels: Record<string, number[]>, frameStep = 20) {
     }
 }
 
+/**
+ * The scene's clock at the three flipbook reads, where a 2 s loop of red then blue, cross-faded,
+ * has red at linear 0.6, 0.2 and 0.9: red falls over the first second and rises over the next.
+ */
+const GOOD_CLOCKS = [0.403, 0.798, 1.896]
+
 const GOOD = {
     lit: [0, 0, 0],
     flashed: [128, 128, 128],
     unlit: [255, 255, 255],
     pixels: [255, 0, 0],
-    // Linear 0.6 and 0.4, 0.2 and 0.8, 0.9 and 0.1 of red and blue, in sRGB.
+    // Linear 0.6 and 0.4, 0.2 and 0.8, 0.9 and 0.1 of red and blue, in sRGB, at GOOD_CLOCKS.
     flipbook: [203, 0, 170],
     "flipbook later": [124, 0, 231],
     "flipbook last": [243, 0, 89],
@@ -94,8 +101,15 @@ describe("the mesh-effects playtest", () => {
     it("fails a flipbook that steps to a colour neither frame has, or does not play", async () => {
         await expect(check(fake({ ...GOOD, "flipbook later": [255, 0, 255] }) as any)).rejects.toThrow("not the two cross-faded")
         const still = { ...GOOD, "flipbook later": GOOD.flipbook, "flipbook last": GOOD.flipbook }
-        await expect(check(fake(still) as any)).rejects.toThrow("the flipbook did not play, while the page drew")
-        await expect(check(fake(still, 0) as any)).rejects.toThrow("the page drew no frames between them: frozen, not the flipbook")
+        await expect(check(fake(still) as any)).rejects.toThrow("the flipbook is not playing on the scene's clock")
+        await expect(check(fake(still, [0.403, 0.403, 0.403]) as any)).rejects.toThrow("the scene's clock did not move between the reads: frozen, not the flipbook")
+    })
+
+    // ubuntu-latest, 11 Dec (run 48899336980): reads about a second apart on the scene's clock, half
+    // the loop, so each red was nearly one minus the last and all three stayed within 14 levels.
+    it("passes a flipbook read half a loop apart, where red mirrors itself", async () => {
+        const mirrored = { ...GOOD, flipbook: [179, 0, 195], "flipbook later": [193, 0, 181], "flipbook last": [181, 0, 193] }
+        await expect(check(fake(mirrored, [0.55, 1.53, 2.54]) as any)).resolves.toBeUndefined()
     })
 
     it("fails an added quad that covers the floor instead, or adds in sRGB", async () => {
