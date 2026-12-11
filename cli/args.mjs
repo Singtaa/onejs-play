@@ -29,6 +29,7 @@ const FLAGS = {
     for: "value",
     shot: "value",
     runtime: "value",
+    port: "value",
     sid: "value",
     name: "value",
     major: "optional",
@@ -42,6 +43,7 @@ const CHECKS = {
     for: [(v) => v.trim() !== "" && Number.isFinite(Number(v)) && Number(v) >= 0, "--for is a number of seconds, like --for 10"],
     window: [(v) => /^\d+,\d+$/.test(v), "--window is width,height in pixels, like --window 960,540"],
     runtime: [(v) => /^\d+\.\d+\.\d+$/.test(v), "--runtime is a version, like --runtime 1.0.53"],
+    port: [(v) => /^\d+$/.test(v) && Number(v) <= 65535, "--port is a port number, like --port 5170 (0 picks a free one)"],
     sid: [(v) => /^[a-z0-9]{12}$/.test(v), "--sid is a cart's 12 character id, the one in its /c/<sid>.git clone URL"],
 }
 
