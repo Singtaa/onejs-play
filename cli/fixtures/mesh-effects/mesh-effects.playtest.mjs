@@ -61,6 +61,18 @@ const linear = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c
 const srgb = (l) => 255 * (l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055)
 const px = (p) => p.join(", ")
 
+// The page's own frame count, beside each flipbook read: a page that drew no
+// frames between reads is frozen, which says nothing about the flipbook.
+const FRAMES = `(() => {
+    if (!globalThis.__flipFrames) {
+        const counter = { n: 0 }
+        const tick = () => { counter.n++; requestAnimationFrame(tick) }
+        requestAnimationFrame(tick)
+        globalThis.__flipFrames = counter
+    }
+    return globalThis.__flipFrames.n
+})()`
+
 export default async function (game) {
     await game.until(async () => (await game.eval("typeof globalThis.meshEffects")) === "object", { what: "the effects cart", timeoutMs: 30000 })
     const seen = {}
@@ -73,10 +85,14 @@ export default async function (game) {
     await look("flashed", { flash: "#808080" })
     await look("unlit", { look: { unlit: true } })
     await look("pixels", { look: { unlit: true }, pixels: true })
+    await game.eval(FRAMES)
+    const frames = []
     await look("flipbook", { look: { unlit: true }, flipbook: true })
+    frames.push(await game.eval(FRAMES))
     for (const later of ["flipbook later", "flipbook last"]) {
         await game.wait(350)
         seen[later] = await middle(game)
+        frames.push(await game.eval(FRAMES))
     }
     await look("floor", { floor: "#808080", bare: true })
     await look("added", { floor: "#808080", look: { unlit: true, blend: "add", color: "#808080" } })
@@ -113,7 +129,7 @@ export default async function (game) {
         if (!(fg <= DARK && Math.abs(linear(fr) + linear(fb) - 1) <= FADED)) wrong.push(`playing a red and a blue frame it is ${fr}, ${fg}, ${fb}: not the two cross-faded`)
     }
     const reds = flips.map((p) => p[0])
-    if (!(Math.max(...reds) - Math.min(...reds) >= PLAYS)) wrong.push(`playing a red and a blue frame over 2 s, three reads 0.35 s apart are ${flips.map(px).join(" and ")}: the flipbook did not play`)
+    if (!(Math.max(...reds) - Math.min(...reds) >= PLAYS)) wrong.push(`playing a red and a blue frame over 2 s, three reads 0.35 s apart are ${flips.map(px).join(" and ")}: the flipbook did not play${frames[2] > frames[0] ? `, while the page drew ${frames[2] - frames[0]} frames` : ", and the page drew no frames between them: frozen, not the flipbook"}`)
     const summed = srgb(Math.min(1, linear(mean(seen.floor)) + linear(ADD)))
     if (!(Math.abs(mean(seen.added) - summed) <= NEAR)) wrong.push(`added over the floor it is ${px(seen.added)} where the floor is ${px(seen.floor)} and the two summed in linear light are ${Math.round(summed)}: not added`)
     const left = Math.max(...seen["added in fog"].map((v, i) => Math.abs(v - seen["floor in fog"][i])))

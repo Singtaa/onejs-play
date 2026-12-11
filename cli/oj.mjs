@@ -78,9 +78,10 @@ const HELP = `usage: ${COMMAND} <command> [options]
                           --window <w,h>  browser size in CSS pixels (default 960,540)
                           --gpu           headless on the machine's GPU instead of the software
                                           rasteriser: for how fast 3D runs, not for pixels
-                          --port <n>      serve on this port (default: a free one). The browser
-                                          keeps a cart's store per origin, port included, so a
-                                          warm load needs the same port
+                          --port <n>      serve on this port (default: a free one). oj's own
+                                          browser starts empty every run; a browser you open at
+                                          the address keeps a cart's store per origin, port
+                                          included, so a warm load there needs the same port
   test [script.mjs]     run, then call the script's default export with the cart (with no
                           script, let it run --for seconds, default 2); fails on a console error,
                           an asset the site would not serve, or a row whose controls are out of

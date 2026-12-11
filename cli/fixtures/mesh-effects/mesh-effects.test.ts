@@ -5,15 +5,17 @@ import check from "./mesh-effects.playtest.mjs"
  * A game whose screenshots' middle pixel is `pixels[the look last shown]`, told apart by what it
  * shows; the flipbook's three reads are `pixels.flipbook`, `"flipbook later"` and `"flipbook last"`.
  */
-function fake(pixels: Record<string, number[]>) {
+function fake(pixels: Record<string, number[]>, frameStep = 20) {
     let shown = ""
     let flipReads = 0
+    let frames = 0
     return {
         browser: { send: async () => ({ data: "" }) },
         wait: async () => {},
         until: async (f: () => Promise<boolean>) => { if (!(await f())) throw new Error("never") },
         eval: async (code: string) => {
             if (code.includes("typeof globalThis.meshEffects")) return "object"
+            if (code.includes("__flipFrames")) return (frames += frameStep)
             if (code.includes("getImageData")) {
                 if (shown !== "flipbook") return JSON.stringify(pixels[shown])
                 return JSON.stringify(pixels[["flipbook", "flipbook later", "flipbook last"][flipReads++]!])
@@ -91,7 +93,9 @@ describe("the mesh-effects playtest", () => {
 
     it("fails a flipbook that steps to a colour neither frame has, or does not play", async () => {
         await expect(check(fake({ ...GOOD, "flipbook later": [255, 0, 255] }) as any)).rejects.toThrow("not the two cross-faded")
-        await expect(check(fake({ ...GOOD, "flipbook later": GOOD.flipbook, "flipbook last": GOOD.flipbook }) as any)).rejects.toThrow("the flipbook did not play")
+        const still = { ...GOOD, "flipbook later": GOOD.flipbook, "flipbook last": GOOD.flipbook }
+        await expect(check(fake(still) as any)).rejects.toThrow("the flipbook did not play, while the page drew")
+        await expect(check(fake(still, 0) as any)).rejects.toThrow("the page drew no frames between them: frozen, not the flipbook")
     })
 
     it("fails an added quad that covers the floor instead, or adds in sRGB", async () => {
