@@ -29,6 +29,33 @@ export interface CacheBackend {
     clear(): Promise<void>
 }
 
+/** A 64-bit FNV-1a of the text's UTF-16 code units, as 16 hex digits: two lanes, about 4 ms a megabyte. */
+export function hash64(text: string): string {
+    let a = 0x811c9dc5, b = 0xcbf29ce4
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i)
+        a = Math.imul(a ^ c, 0x01000193)
+        b = Math.imul(b ^ c ^ (a >>> 15), 0x01000193)
+    }
+    return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0")
+}
+
+/**
+ * A name as a file's name: two names are never one file, on a disk that
+ * ignores case too. Digits and lowercase letters stay, `:` becomes `_` (so
+ * the pictures' files keep the names they always had), and every other
+ * character is `-` and its four hex digits. A name past 120 characters keeps
+ * its first 100 and a hash of the whole.
+ */
+export function fileName(name: string): string {
+    let out = ""
+    for (let i = 0; i < name.length; i++) {
+        const ch = name[i]
+        out += /[0-9a-z]/.test(ch) ? ch : ch === ":" ? "_" : "-" + name.charCodeAt(i).toString(16).padStart(4, "0")
+    }
+    return out.length > 120 ? `${out.slice(0, 100)}-h${hash64(name)}` : out
+}
+
 /** A value's size as the cap counts it: a string's characters, or its bytes. */
 export const keptSize = (value: KeptValue): number => typeof value === "string" ? value.length : value.byteLength
 
@@ -61,11 +88,11 @@ export function indexedDBBackend(idb: any, database: string, store = "values"): 
 
 /**
  * A folder of files, for a native player: a string as `<dir>/<name>.txt`, bytes
- * as `<dir>/<name>.bin`. Names are made file-safe.
+ * as `<dir>/<name>.bin`, each name through `fileName`.
  */
 export function filesBackend(dir: string): CacheBackend {
     const IO = CS.System.IO
-    const base = (name: string) => `${dir}/${name.replace(/[^0-9A-Za-z]/g, "_")}`
+    const base = (name: string) => `${dir}/${fileName(name)}`
     const drop = (p: string) => { if (IO.File.Exists(p)) IO.File.Delete(p) }
     return {
         async get(name) {

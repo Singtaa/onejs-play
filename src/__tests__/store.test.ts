@@ -3,7 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { makeTemp } from "../../cli/temp.mjs"
 import { store, setCartIdentity, setStoreBackend, cartIdentity, STORE_CAP } from "../store"
-import { filesBackend, fromBase64, toBase64, type CacheBackend, type KeptValue } from "../kept"
+import { fileName, filesBackend, fromBase64, toBase64, type CacheBackend, type KeptValue } from "../kept"
 import { TexCache, hostBackend as texBackend } from "../tex/cache"
 
 /** A backend in memory, as IndexedDB or the player's folder would hold it, that a store can open again. */
@@ -138,14 +138,46 @@ function fakeIndexedDB() {
 }
 
 describe("cart identity", () => {
-    it("is the host's build when it has one, else the bundle's own hash", () => {
-        expect(cartIdentity("src", { sid: "s1", build: "abc" })).toEqual({ id: "s1", build: "abc" })
+    it("is the site's id, else the cart's name, and its build is the bundle's hash", () => {
+        expect(cartIdentity("src", { sid: "s1", name: "demo" }).id).toBe("s1")
         const local = cartIdentity("export default 1", { name: "demo" })
         expect(local.id).toBe("demo")
         expect(local.build).toMatch(/^[0-9a-f]{16}$/)
         expect(cartIdentity("export default 1").build).toBe(local.build)
         expect(cartIdentity("export default 2").build).not.toBe(local.build)
         expect(cartIdentity("x").id).toBe("local")
+    })
+})
+
+describe("a cart's cap", () => {
+    it("is the default again when the next cart starts", async () => {
+        const kept = new Map<string, KeptValue>()
+        setStoreBackend(() => ({ get: async (n) => kept.get(n), put: async (n, v) => { kept.set(n, v) }, delete: async (n) => { kept.delete(n) }, clear: async () => kept.clear() }))
+        setCartIdentity({ id: "first", build: "b" })
+        store.setCap(10)
+        setCartIdentity({ id: "second", build: "b" })
+        expect(await store.put("big", "x".repeat(1000))).toBe(true)
+    })
+})
+
+describe("file names", () => {
+    it("never makes two names one file, case included", () => {
+        const names = ["map-1", "map_1", "map:1", "Map", "map", "MAP", "m\u00e4p", "../up", "a/b", "", "-0041", "A"]
+        const files = names.map(fileName)
+        expect(new Set(files).size).toBe(names.length)
+        expect(new Set(files.map((f) => f.toLowerCase())).size).toBe(names.length)
+        for (const f of files) expect(f).toMatch(/^[0-9a-z_-]*$/)
+    })
+
+    it("keeps the names the pictures always had", () => {
+        expect(fileName("p:1:0a1b2c3d4e5f6a7b")).toBe("p_1_0a1b2c3d4e5f6a7b")
+        expect(fileName("index")).toBe("index")
+    })
+
+    it("hashes a long name into a short one, still apart from its neighbours", () => {
+        const long = "k".repeat(300)
+        expect(fileName(long).length).toBeLessThanOrEqual(120)
+        expect(fileName(long)).not.toBe(fileName(long + "k"))
     })
 })
 

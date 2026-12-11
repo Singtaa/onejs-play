@@ -25,7 +25,7 @@
  * player that cannot write reads as an empty store; `put` answers whether the
  * value was kept. Anything stored must be something the cart can make again.
  */
-import { KeptCache, hostBackend, type CacheBackend, type KeptValue } from "./kept"
+import { KeptCache, fileName, hash64, hostBackend, type CacheBackend, type KeptValue } from "./kept"
 
 /** A cart's store's cap unless the cart sets one: 64 MB. */
 export const STORE_CAP = 64 * 1024 * 1024
@@ -57,24 +57,13 @@ export interface CartIdentity {
 }
 
 /**
- * A host's identity for the cart it is about to start: the build is the hash
- * the host already has (a site knows its bundle's at publish) or else a hash
- * of the bundle's source, so a draft or a local edit is a build of its own.
- * The id is the site's id for the cart, else its name.
+ * A host's identity for the cart it is about to start: the build is a hash of
+ * the bundle's source, so a draft or a local edit is a build of its own and
+ * the same source published twice is one build. The id is the site's id for
+ * the cart, else its name.
  */
-export function cartIdentity(source: string, given: { build?: string, sid?: string, name?: string } = {}): CartIdentity {
-    return { id: given.sid || given.name || "local", build: given.build || bundleHash(source) }
-}
-
-/** A 64-bit FNV-1a of the source's UTF-16 code units, as 16 hex digits: two lanes, about 4 ms a megabyte. */
-export function bundleHash(source: string): string {
-    let a = 0x811c9dc5, b = 0xcbf29ce4
-    for (let i = 0; i < source.length; i++) {
-        const c = source.charCodeAt(i)
-        a = Math.imul(a ^ c, 0x01000193)
-        b = Math.imul(b ^ c ^ (a >>> 15), 0x01000193)
-    }
-    return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0")
+export function cartIdentity(source: string, given: { sid?: string, name?: string } = {}): CartIdentity {
+    return { id: given.sid || given.name || "local", build: hash64(source) }
 }
 
 let identity: CartIdentity | null = null
@@ -87,6 +76,7 @@ let backendFor: ((id: string) => CacheBackend | undefined) | null = null
 export function setCartIdentity(next: CartIdentity | null): void {
     identity = next
     cache = undefined
+    cap = STORE_CAP
 }
 
 /** For tests: the storage a cart's store opens, in place of IndexedDB or the player's files. Null restores the host's. */
@@ -95,14 +85,12 @@ export function setStoreBackend(make: ((id: string) => CacheBackend | undefined)
     cache = undefined
 }
 
-const safe = (s: string) => s.replace(/[^0-9A-Za-z._-]/g, "_")
-
 function open(): KeptCache | null {
     if (cache !== undefined) return cache
     const id = identity?.id || "local"
     let backend: CacheBackend | undefined
     try {
-        backend = backendFor ? backendFor(id) : hostBackend({ database: `oj-store:${id}`, folder: `oj-store/${safe(id)}` })
+        backend = backendFor ? backendFor(id) : hostBackend({ database: `oj-store:${id}`, folder: `oj-store/${fileName(id)}` })
     } catch {
         backend = undefined
     }
