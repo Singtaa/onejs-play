@@ -35,7 +35,7 @@ The OJPlay editor can restore compatible React gameplay state during live edits.
 | `preload.ts` | `preload`: a game's files loaded ahead of first use, with progress in bytes; `unload`: the pictures, models and fonts it no longer needs, freed |
 | `audio.ts` | onejs-unity's `audio`, with `load` taking a bare file name, and `useSound` |
 | `scores.ts` | `scores` and `useLeaderboard` |
-| `store.ts` | `store`: what a cart made once, kept across loads (strings and bytes); per cart, this build's keys by default and `store.acrossBuilds` for keys that name their content; least recently used dropped past its cap; never throws, a failing storage reads as empty, so a cart must always be able to make again what it stored |
+| `store.ts` | `store`: what a cart made once, kept across loads (strings and bytes); per cart and per runtime version, this build's keys by default and `store.acrossBuilds` for keys that name their content; least recently used dropped past its cap; never throws, a failing storage reads as empty, so a cart must always be able to make again what it stored |
 | `kept.ts` | Storage across loads behind `store` and `.texture()`'s pictures: IndexedDB on the web, files under `persistentDataPath` in a player (bytes cross to C# as base64), each namespace with its own index and cap so one never evicts the other |
 | `room.ts` | `useRoom`: other people, over a relay |
 | `wire.ts` | What each relay message does to a room's state (peers, host), kept testable apart from the socket |

@@ -21,9 +21,9 @@ function memory(): CacheBackend & { entries: Map<string, KeptValue>, failing: bo
 }
 
 /** The cart starts again (a reload): the store's index is read afresh from the same backend. */
-function start(id: string, build: string, backend: CacheBackend | undefined) {
+function start(id: string, build: string, backend: CacheBackend | undefined, runtime = "1.16.0") {
     setStoreBackend(() => backend)
-    setCartIdentity({ id, build })
+    setCartIdentity({ id, build }, runtime)
 }
 
 afterEach(() => {
@@ -136,6 +136,20 @@ function fakeIndexedDB() {
         },
     }
 }
+
+describe("a new runtime", () => {
+    it("starts both views empty, since its random numbers and navmeshes may differ", async () => {
+        const b = memory()
+        start("cart", "b1", b, "1.16.0")
+        await store.put("nav", "old tiles")
+        await store.acrossBuilds.put("map:9f2c", "old map")
+        start("cart", "b1", b, "1.17.0")
+        expect(await store.get("nav")).toBeUndefined()
+        expect(await store.acrossBuilds.get("map:9f2c")).toBeUndefined()
+        start("cart", "b1", b, "1.16.0")
+        expect(await store.get("nav")).toBe("old tiles")
+    })
+})
 
 describe("cart identity", () => {
     it("is the site's id, else the cart's name, and its build is the bundle's hash", () => {

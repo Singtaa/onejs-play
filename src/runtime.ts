@@ -252,7 +252,7 @@ export function createRuntime(options: RuntimeOptions): ContainerRuntime {
     setPressCheck(options.inputSource !== "host" ? () => input.activated() : null)
     setAssetBase(options.assetBase ?? null)
     setPlayContext(options.play ?? null)
-    setCartIdentity(options.cart ?? null)
+    setCartIdentity(options.cart ?? null, options.version)
 
     const time: TimeState = { now: 0, dt: 0, realDt: 0, frame: 0 }
 

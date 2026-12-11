@@ -8,10 +8,12 @@
  *
  * **Values** are strings or bytes (`Uint8Array`), up to the cap.
  *
- * **Per cart, per build.** `store` reads only what this build of the cart
- * put: a new build starts empty, so a cart never reads an older build's data.
- * `store.acrossBuilds` is the same store shared by every build of the cart,
- * only for keys that already name their content (a hash of what made it).
+ * **Per cart, per build, per runtime.** `store` reads only what this build of
+ * the cart put on this runtime: a new build or a new runtime starts empty, so
+ * a cart never reads data an older one made (the runtime's random numbers,
+ * noise and navmeshes can change between versions). `store.acrossBuilds` is
+ * the same store shared by every build of the cart on this runtime, only for
+ * keys that already name their content (a hash of what made it).
  * Both views share one cap. Each cart has its own store: on the web the
  * page's origin keeps it apart, and in a player its files sit under a folder
  * of the cart's own.
@@ -42,7 +44,7 @@ export interface StoreView {
 
 /** The cart's store: this build's view, the view every build shares, and the cap they share. */
 export interface CartStore extends StoreView {
-    /** The same store shared by every build of the cart: only for keys that already name their content (a hash of what made it). */
+    /** The same store shared by every build of the cart on this runtime: only for keys that already name their content (a hash of what made it). */
     readonly acrossBuilds: StoreView
     /** Bytes (a string counts its characters) the store keeps at most, both views together. */
     setCap(bytes: number): void
@@ -67,14 +69,17 @@ export function cartIdentity(source: string, given: { sid?: string, name?: strin
 }
 
 let identity: CartIdentity | null = null
+/** Every key sits under the runtime's version: what it computes may change between versions. */
+let runtime = ""
 let cache: KeptCache | null | undefined
 let cap = STORE_CAP
 /** A test's backend in place of the host's. */
 let backendFor: ((id: string) => CacheBackend | undefined) | null = null
 
-/** Called by the host when a cart starts. Carts have no reason to touch this. */
-export function setCartIdentity(next: CartIdentity | null): void {
+/** Called by the runtime when a cart starts, with its own version. Carts have no reason to touch this. */
+export function setCartIdentity(next: CartIdentity | null, runtimeVersion = ""): void {
     identity = next
+    runtime = runtimeVersion
     cache = undefined
     cap = STORE_CAP
 }
@@ -119,13 +124,13 @@ function view(prefix: () => string | null): StoreView {
 }
 
 // A build the host did not name reads as empty and keeps nothing: never another build's data.
-const thisBuild = view(() => identity?.build ? `b:${identity.build}:` : null)
+const thisBuild = view(() => identity?.build ? `r:${runtime}:b:${identity.build}:` : null)
 
 export const store: CartStore = {
     get: thisBuild.get,
     put: thisBuild.put,
     delete: thisBuild.delete,
-    acrossBuilds: view(() => "a:"),
+    acrossBuilds: view(() => `r:${runtime}:a:`),
     setCap(bytes: number) {
         if (!(bytes > 0) || !Number.isFinite(bytes)) return
         cap = bytes
