@@ -120,35 +120,35 @@ describe("packed models", () => {
     })
 
     it("opens one verified private asset and shares the models with concurrent callers", async () => {
-        setAssetMap({ "people.ojbundle": [digest, bytes.byteLength] }, { store: "https://store.example" })
+        setAssetMap({ "models.ojbundle": [digest, bytes.byteLength] }, { store: "https://store.example" })
         const fetch = vi.fn(async () => ({ ok: true, arrayBuffer: async () => bytes.buffer }))
         vi.stubGlobal("fetch", fetch)
         const [models, duplicate] = await Promise.all([
-            loadModelPack("people.ojbundle", { sha256: digest, ids }),
-            loadModelPack("people.ojbundle", { sha256: digest, ids: [...ids].reverse() }),
+            loadModelPack("models.ojbundle", { sha256: digest, ids }),
+            loadModelPack("models.ojbundle", { sha256: digest, ids: [...ids].reverse() }),
         ])
         expect(duplicate).toBe(models)
         expect(models["f-Br"]).toMatchObject({ id: 11, clips: ["idle"], joints: ["hips", "head"] })
         expect(models["m-Rd"].id).toBe(14)
         expect(fetch).toHaveBeenCalledTimes(1)
-        expect(fetch).toHaveBeenCalledWith(`https://cart.example/assets/${digest}/people.ojbundle`)
+        expect(fetch).toHaveBeenCalledWith(`https://cart.example/assets/${digest}/models.ojbundle`)
         expect(of("LoadModelPack")).toEqual([["LoadModelPack", bytes, "f-Br\nf-Rd\nm-Br\nm-Rd"]])
     })
 
     it("does not import a digest mismatch and allows a retry", async () => {
         const fetch = vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }))
         vi.stubGlobal("fetch", fetch)
-        await expect(loadModelPack("people.ojbundle", { sha256: digest, ids })).rejects.toThrow("SHA-256")
+        await expect(loadModelPack("models.ojbundle", { sha256: digest, ids })).rejects.toThrow("SHA-256")
         expect(of("LoadModelPack")).toEqual([])
         fetch.mockResolvedValueOnce({ ok: true, arrayBuffer: async () => bytes.buffer })
-        await expect(loadModelPack("people.ojbundle", { sha256: digest, ids })).resolves.toHaveProperty("m-Rd")
+        await expect(loadModelPack("models.ojbundle", { sha256: digest, ids })).resolves.toHaveProperty("m-Rd")
     })
 
     it("reports an old runtime before fetching a pack", async () => {
         missing.add("ModelPackVersion")
         const fetch = vi.fn()
         vi.stubGlobal("fetch", fetch)
-        await expect(loadModelPack("people.ojbundle", { sha256: digest, ids })).rejects.toThrow("needs a newer OneJS runtime")
+        await expect(loadModelPack("models.ojbundle", { sha256: digest, ids })).rejects.toThrow("needs a newer OneJS runtime")
         expect(fetch).not.toHaveBeenCalled()
     })
 })

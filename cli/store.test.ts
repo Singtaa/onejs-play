@@ -118,7 +118,7 @@ function cart(name = "cart") {
 describe("the rule", () => {
     it("stores a served asset type at 1 MB and up, and nothing else", () => {
         expect(isStored("ship.glb", STORE_MIN_BYTES)).toBe(true)
-        expect(isStored("people.ojbundle", STORE_MIN_BYTES)).toBe(false)
+        expect(isStored("models.ojbundle", STORE_MIN_BYTES)).toBe(false)
         expect(isStored("ship.glb", STORE_MIN_BYTES - 1)).toBe(false)
         expect(isStored("art/bg.PNG", STORE_MIN_BYTES)).toBe(true)
         expect(isStored("words.json", STORE_MIN_BYTES * 2)).toBe(false)
@@ -183,17 +183,17 @@ describe("git with ojplay as its filter", () => {
 describe("the pre-push hook", () => {
     it.each(["UnityFS fixture", formatPointer({ sha256: sha("pack"), size: 42 })])("refuses a committed pack even if a later commit removed it", async (content) => {
         const root = cart()
-        fs.writeFileSync(path.join(root, "people.OJBUNDLE"), content)
-        git(root, "add", "people.OJBUNDLE")
+        fs.writeFileSync(path.join(root, "models.OJBUNDLE"), content)
+        git(root, "add", "models.OJBUNDLE")
         git(root, "commit", "-qm", "Add test file")
-        git(root, "rm", "-q", "people.OJBUNDLE")
+        git(root, "rm", "-q", "models.OJBUNDLE")
         git(root, "commit", "-qm", "Remove test file")
         const head = git(root, "rev-parse", "HEAD").stdout.trim()
         const stdin = `refs/heads/main ${head} refs/heads/main ${"0".repeat(40)}\n`
         const said: string[] = []
         expect(await prePush(root, "origin", `${site}/c/${SID}.git`, stdin, { say: (line: string) => said.push(line) })).toBe(1)
         expect(said.join("\n")).toContain("private cart separately")
-        expect(said.join("\n")).toContain("people.OJBUNDLE")
+        expect(said.join("\n")).toContain("models.OJBUNDLE")
         expect(await seen()).toEqual([])
     })
 
