@@ -685,7 +685,8 @@ export interface Actor {
      * where the mask is red, then green, blue and its alpha. Each is
      * multiplied into the model's picture, so paint what a colour will cover
      * in grey. One left out is white, and an empty list clears them. Throws
-     * for a model loaded without a mask.
+     * for a model loaded without a mask. Packed models use the mask each
+     * material carries.
      *
      *     const villager = await loadModel("villager.glb", { colorMask: "villager.mask.png" })
      *     const tom = scene.spawn(villager, { colors: ["#7a4b2a", "#2f4f6f"] })
@@ -696,8 +697,10 @@ export interface Actor {
      * A picture drawn on it in place of the one its model's file carries, laid
      * out as that one is: a look composed at run time, gear painted into the
      * body's regions. Null, the default, draws the file's own. Actors wearing
-     * the same picture share one copy of it and still draw together; each
-     * picture worn costs its memory. `tint` and `colors` apply over it.
+     * the same picture share a material for each original material. Packed
+     * pictures are used directly, and other pictures share a mipmapped copy.
+     * `tint` and `colors` apply over the picture. Setting this replaces all
+     * material overrides.
      * Throws for a mesh model, whose texture `scene.mesh` gives.
      *
      *     const look = await loadTexture("looks/smith.png")
@@ -705,6 +708,12 @@ export interface Actor {
      *     tom.texture = null                  // back to the file's own
      */
     texture: Texture | null
+    /**
+     * Replaces the picture on the ModelLit materials with this exact original
+     * name. Null restores their authored pictures. Other materials keep their
+     * current pictures. This leaves the last whole-actor `texture` value alone.
+     */
+    setTexture(texture: Texture | null, options: { material: string }): void
     /**
      * Hangs it on a joint of another actor, which then carries it through
      * every pose: a hat on a head, a tool in a hand. Its `position`,
@@ -1144,7 +1153,7 @@ function setLive(next: typeof live) {
  */
 let generation = 0
 const loads = new Map<string, Promise<Model>>()
-const packLoads = new Map<string, { directory: string, models: Promise<Readonly<Record<string, Model>>> }>()
+const packLoads = new Map<string, { directory: string, textures: string | undefined, assets: Promise<object> }>()
 const packedModelIdentity = new WeakMap<Model, { name: string, sha: string }>()
 const generationOf = new WeakMap<Model, number>()
 // The name each file model was loaded by, as the cart gave it: what a light record calls it.
@@ -1545,63 +1554,95 @@ function modelByHandle(b: any, id: number, born: number): Model {
     return model
 }
 
-export interface ModelPackOptions<Id extends string> {
+export interface ModelPackOptions<Id extends string, TextureId extends string = string> {
     /** SHA-256 of the exact Unity AssetBundle file, as 64 lowercase hexadecimal digits. */
     readonly sha256: string
     /** Prefab addresses in the bundle are models-v1/<id>. */
     readonly ids: readonly Id[]
+    /** Optional Texture2D addresses in the bundle, textures-v1/<id>. */
+    readonly textureIds?: readonly TextureId[]
+}
+
+function validPackIds(ids: readonly string[]): boolean {
+    return ids.every(id => /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id))
+        && new Set(ids.map(id => id.toLowerCase())).size === ids.length
 }
 
 /**
- * Loads a Unity model pack as one unit. The returned models spawn like a file model.
- * Nothing is exposed until the digest matches and every requested prefab is ready.
+ * Loads a Unity model pack as one unit. Models spawn like file models. When
+ * textureIds is given, the loose pictures are under textures, by ID, and live
+ * for the scene. Nothing is exposed until the digest and every asset are ready.
  */
-export async function loadModelPack<const Id extends string>(name: string, options: ModelPackOptions<Id>): Promise<Readonly<Record<Id, Model>>> {
+export function loadModelPack<const Id extends string, const TextureId extends string>(
+    name: string, options: ModelPackOptions<Id, TextureId> & { readonly textureIds: readonly TextureId[] },
+): Promise<Readonly<Record<Id, Model> & { textures: Readonly<Record<TextureId, Texture>> }>>
+export function loadModelPack<const Id extends string>(
+    name: string, options: ModelPackOptions<Id>,
+): Promise<Readonly<Record<Id, Model>>>
+export async function loadModelPack(name: string, options: ModelPackOptions<string>): Promise<object> {
     const what = `[oj] loadModelPack("${name}")`
     if (!/^(?:[A-Za-z0-9][A-Za-z0-9._-]*\/)*[A-Za-z0-9][A-Za-z0-9._-]*\.ojbundle$/i.test(name) || name.includes("..")) {
         throw new Error(`${what}: give a cart asset name ending in .ojbundle`)
     }
     if (!/^[0-9a-f]{64}$/.test(options.sha256)) throw new Error(`${what}: give the pack's lowercase SHA-256`)
     const ids = [...options.ids].sort()
-    if (ids.length === 0 || ids.some((id) => !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id))
-        || new Set(ids.map((id) => id.toLowerCase())).size !== ids.length) {
-        throw new Error(`${what}: give unique model IDs using letters, digits, underscores and hyphens`)
+    const textureIds = options.textureIds === undefined ? undefined : [...options.textureIds].sort()
+    if (!validPackIds(ids) || (textureIds !== undefined && !validPackIds(textureIds))) {
+        throw new Error(`${what}: give unique IDs using letters, digits, underscores and hyphens`)
     }
+    if (ids.length + (textureIds?.length ?? 0) === 0) throw new Error(`${what}: give at least one model or texture ID`)
+    if (textureIds !== undefined && ids.includes("textures")) throw new Error(`${what}: "textures" is reserved when requesting loose pictures`)
     const b = bridge()
     if (b.ModelPackVersion !== 1) throw new Error(`${what} needs a newer OneJS runtime with model pack support`)
+    if (textureIds?.length && typeof b.LoadModelPackAssets !== "function") {
+        throw new Error(`${what} needs a newer OneJS runtime to load loose pack textures`)
+    }
     if (assetShipped(name) === false) throw new Error(`${what}: this build does not ship the pack`)
     const sha = options.sha256
     const mapped = assetInfo(name)
     if (mapped !== undefined && mapped.sha256 !== sha) throw new Error(`${what}: SHA-256 does not match the cart's file map`)
 
     const directory = ids.join("\n")
+    const textures = textureIds?.join("\n")
     const known = packLoads.get(sha)
     if (known !== undefined) {
-        if (known.directory !== directory) throw new Error(`${what}: declare the same model IDs each time this pack is loaded`)
-        return known.models as Promise<Readonly<Record<Id, Model>>>
+        if (known.directory !== directory || known.textures !== textures) {
+            throw new Error(`${what}: declare the same model and texture IDs each time this pack is loaded`)
+        }
+        return known.assets
     }
     const born = generation
-    const models = (async () => {
+    const assets = (async () => {
         const bytes = await loadAssetBytes(name)
         if (await sha256(bytes, b) !== sha) throw new Error(`${what}: SHA-256 does not match the downloaded pack`)
         if (born !== generation) throw new Error(`${what}: the scene went away while the pack was loading`)
-        const idsOnHost = String(await b.LoadModelPack(bytes, directory)).split(",").map(Number)
+        const loaded = textures
+            ? await b.LoadModelPackAssets(bytes, directory, textures)
+            : await b.LoadModelPack(bytes, directory)
         if (born !== generation) throw new Error(`${what}: the scene went away while the pack was loading`)
+        const [handles, textureHandle] = String(loaded).split(";")
+        const idsOnHost = handles ? handles.split(",").map(Number) : []
+        const lease = Number(textureHandle ?? 0)
         try {
-            return Object.freeze(Object.fromEntries(ids.map((id, i) => {
+            const models = Object.fromEntries(ids.map((id, i) => {
                 const model = modelByHandle(b, idsOnHost[i]!, born)
                 packedModelIdentity.set(model, { name: `${name}#${id}`, sha })
                 return [id, model]
-            })))
+            }))
+            if (textureIds === undefined) return Object.freeze(models)
+            const pictures: ArrayLike<Texture> = lease ? b.ModelPackTextures(lease) : []
+            const directory = Object.freeze(Object.fromEntries(textureIds.map((id, i) => [id, pictures[i]!])))
+            return Object.freeze({ ...models, textures: directory })
         } catch (e) {
             for (const handle of idsOnHost) b.Unload(handle)
+            if (lease) b.UnloadModelPackTextures(lease)
             throw e
         }
     })()
-    const entry = { directory, models }
+    const entry = { directory, textures, assets }
     packLoads.set(sha, entry)
-    models.catch(() => { if (packLoads.get(sha) === entry) packLoads.delete(sha) })
-    return models as Promise<Readonly<Record<Id, Model>>>
+    assets.catch(() => { if (packLoads.get(sha) === entry) packLoads.delete(sha) })
+    return assets
 }
 
 /**
@@ -2104,7 +2145,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
             if (!Array.isArray(next) || next.length > 4) throw new Error(`[oj] actor.colors is a list of up to four colours, and this is ${Array.isArray(next) ? `${next.length}` : typeof next}`)
             const sent = new Float32Array(next.length * 3)
             next.forEach((c, i) => sent.set(rgb(c, `actor colors[${i}]`), i * 3))
-            if (next.length > 0 && !masked.has(model)) throw new Error("[oj] actor.colors: this model was loaded without a colorMask, which says where each colour goes. Load it with loadModel(file, { colorMask }).")
+            if (next.length > 0 && !masked.has(model) && !packedModelIdentity.has(model)) throw new Error("[oj] actor.colors: this model was loaded without a colorMask, which says where each colour goes. Load it with loadModel(file, { colorMask }).")
             needColors("colors")
             const problem = String(b.SetColors(id, sent) ?? "")
             if (problem !== "") throw new Error(`[oj] actor.colors: ${problem}`)
@@ -2190,6 +2231,18 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
             set light(l: ActorLight | null) { setLight(l) },
             get texture() { return texture },
             set texture(t: Texture | null) { setTexture(t) },
+            setTexture(next, options) {
+                const material = options?.material
+                if (typeof material !== "string" || material.length === 0) {
+                    throw new Error("[oj] actor.setTexture: give the original name of a material")
+                }
+                if (next !== null) picture(next, "actor.setTexture picture")
+                if (typeof b.SetMaterialTexture !== "function") {
+                    throw new Error("[oj] actor.setTexture needs a newer OneJS runtime to replace a named material's picture")
+                }
+                const problem = String(b.SetMaterialTexture(id, next, material) ?? "")
+                if (problem !== "") throw new Error(`[oj] actor.setTexture: ${problem}`)
+            },
             get colors() { return colors },
             set colors(list: readonly ColorInput[]) { setColors(list) },
             play(clip, po = {}) {

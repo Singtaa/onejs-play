@@ -423,8 +423,30 @@ Declare the SHA-256 of the exact pack file and the IDs of its
 `models-v1/<id>` prefab addresses. The loader verifies the bytes before
 asking Unity to open the pack and returns all requested models together.
 Pass each returned model to `scene.spawn` as usual. A pack stays loaded for
-the life of its scene. `assetNames()` lists the files this build ships, and
-`assetShipped(name)` can tell whether the pack is listed.
+the life of its scene. Give each ModelLit material its own linear
+`_PaintMask` to use the actor's four `colors` channels on that material.
+
+Set `actor.texture` to replace all base maps, or call
+`actor.setTexture(picture, { material: "Head" })` to replace base maps on
+materials with that exact authored name. Passing `null` restores the
+authored picture for the affected materials. Pack textures keep their
+imported format and mipmaps and are bound directly.
+
+Address loose Texture2D assets as `textures-v1/<id>` in the bundle. Request
+them with `textureIds` to receive a `textures` map alongside the models.
+
+```ts
+const { figure, textures } = await loadModelPack("models.ojbundle", {
+    sha256, ids: ["figure"], textureIds: ["blue"],
+})
+const actor = scene.spawn(figure, { colors: ["#a03020"] })
+actor.setTexture(textures.blue, { material: "Head" })
+```
+
+Each load of the same digest uses the same model and texture IDs. A
+texture-only pack can use `ids: []`. The name `textures` is reserved in the
+result when requesting loose pictures. `assetNames()` lists the files this
+build ships, and `assetShipped(name)` can tell whether the pack is listed.
 
 Keep private model packs out of cart Git and LFS. Upload the `.ojbundle`
 as the request body to the private staging cart's owner-authenticated

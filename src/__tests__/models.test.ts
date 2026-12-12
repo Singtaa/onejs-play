@@ -46,6 +46,8 @@ function recorder(): any {
                 calls.push([name, ...args])
                 if (name === "Load") return Promise.resolve(7)
                 if (name === "LoadModelPack") return Promise.resolve("11,12,13,14")
+                if (name === "LoadModelPackAssets") return Promise.resolve("11,12,13,14;15")
+                if (name === "ModelPackTextures") return [PICTURE]
                 if (name === "Clips") return "idle"
                 if (name === "Joints") return "hips\nhead"
                 if (name === "Parts") return "body\nskirt"
@@ -109,8 +111,10 @@ describe("packed models", () => {
     const digest = sha256Hex(bytes)
     const ids = ["m-Br", "m-Rd", "f-Br", "f-Rd"] as const
 
+    let scene: ReturnType<typeof createScene>["scene"]
+
     beforeEach(() => {
-        createScene()
+        scene = createScene().scene
         setAssetBase("https://cart.example/assets")
     })
 
@@ -135,6 +139,23 @@ describe("packed models", () => {
         expect(of("LoadModelPack")).toEqual([["LoadModelPack", bytes, "f-Br\nf-Rd\nm-Br\nm-Rd"]])
     })
 
+    it("lets the host apply colours to a packed model", async () => {
+        vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => bytes.buffer })))
+        const models = await loadModelPack("models.ojbundle", { sha256: digest, ids })
+        const actor = scene.spawn(models["f-Br"])
+        actor.colors = ["#ff0000"]
+        expect(last("SetColors")).toEqual(["SetColors", actor.id, Float32Array.of(1, 0, 0)])
+    })
+
+    it("returns requested pack textures in their own namespace", async () => {
+        vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => bytes.buffer })))
+        const models = await loadModelPack("models.ojbundle", { sha256: digest, ids, textureIds: ["f-Br"] })
+        expect(models["f-Br"].id).toBe(11)
+        expect(models.textures["f-Br"]).toBe(PICTURE)
+        expect(last("LoadModelPackAssets").slice(2)).toEqual(["f-Br\nf-Rd\nm-Br\nm-Rd", "f-Br"])
+        await expect(loadModelPack("models.ojbundle", { sha256: digest, ids, textureIds: ["other"] })).rejects.toThrow(/same.*IDs/)
+    })
+
     it("does not import a digest mismatch and allows a retry", async () => {
         const fetch = vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }))
         vi.stubGlobal("fetch", fetch)
@@ -151,6 +172,18 @@ describe("packed models", () => {
         await expect(loadModelPack("models.ojbundle", { sha256: digest, ids })).rejects.toThrow("needs a newer OneJS runtime")
         expect(fetch).not.toHaveBeenCalled()
     })
+})
+
+it("sends a named actor texture and its removal to the host", () => {
+    const { scene } = createScene()
+    const actor = scene.spawn(MODEL)
+    actor.setTexture(PICTURE as never, { material: "Head" })
+    actor.setTexture(null, { material: "Head" })
+    expect(of("SetMaterialTexture")).toEqual([
+        ["SetMaterialTexture", actor.id, PICTURE, "Head"],
+        ["SetMaterialTexture", actor.id, null, "Head"],
+    ])
+    expect(actor.texture).toBeNull()
 })
 
 describe("a scene with no options", () => {
