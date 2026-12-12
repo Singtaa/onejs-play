@@ -517,7 +517,11 @@ export function endAtExit(child, profile) {
  * second, it leaves quietly when the browser ends first, and when the caller
  * has gone it kills the browser's group, waits up to 5 s for the browser to
  * go, and removes the profile (a kept one is passed as ""). A close stops it first (unwatch). Mac and
- * Linux; on Windows the browser is not detached and sweepOrphans remains.
+ * Linux. Windows needs none: there the browser is not detached and ends
+ * with its caller, a hard kill included (measured 11 Dec 2026 on a PC: a
+ * headless test's Chrome gone in under 0.2 s after taskkill /F, a windowed
+ * kept-profile Open's within 8 s of Stop-Process -Force, 3 rounds each; a
+ * Node watcher tried there slowed Windows CI's Chrome starts tenfold).
  */
 const WATCH_SCRIPT = [
     `caller=$1; browser=$2; profile=$3`,
