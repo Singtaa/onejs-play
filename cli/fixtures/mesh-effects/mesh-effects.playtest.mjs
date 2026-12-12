@@ -41,6 +41,7 @@ const SAME = 20      // levels a faded-out added quad may leave on the fogged fl
 const FADED = 0.08   // how far a flipbook's red and blue, in linear light, may sum from 1
 const TRACKS = 0.1   // how far a flipbook's red, in linear light, may be from where the scene's clock puts it
 const MOVES = 0.3    // seconds the scene's clock must move across the three flipbook reads
+const STEP = 0.35    // seconds on the scene's clock between one flipbook read and the next
 const HALF = Math.round(255 * (1.055 * 0.5 ** (1 / 2.4) - 0.055)) // the green a white quad keeps halfway to red, in linear light
 
 async function middle(game) {
@@ -83,6 +84,8 @@ export default async function (game) {
     // beside it agree. Reads at whatever times a runner manages can land half
     // the loop apart, where red mirrors itself and three plain reads barely
     // differ (ubuntu-latest, 11 Dec): judged against the clock, any times do.
+    // Between reads it waits for the scene's clock, not the wall's: 0.35 s on
+    // the wall moved a slow runner's scene 0.1 s (windows-latest, 11 Dec).
     const clocks = []
     const flipRead = async (name) => {
         await game.eval(`globalThis.meshEffects.pause(true)`)
@@ -95,7 +98,10 @@ export default async function (game) {
     await game.wait(500)
     await flipRead("flipbook")
     for (const later of ["flipbook later", "flipbook last"]) {
-        await game.wait(350)
+        const after = clocks.at(-1) + STEP
+        try {
+            await game.until(async () => await game.eval(`globalThis.meshEffects.clock() >= ${after}`), { what: "the scene's clock", timeoutMs: 20000 })
+        } catch { /* a clock that never got there is judged below, from the clocks read */ }
         await flipRead(later)
     }
     await look("floor", { floor: "#808080", bare: true })
