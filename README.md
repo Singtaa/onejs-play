@@ -534,6 +534,9 @@ Three things that are not obvious from the code:
   sRGB, the direction the way it shines, sent at spawn only when given and
   again on each set; `null` is `ClearActorLight(id)`. A host without the call
   is refused before anything is sent.
+- **`actor.sunWrap`** calls `SetActorSunWrap(id, on)` only when the flag changes.
+  `scene.spawn(model, { sunWrap: true })` uses the same setter. The scene sun
+  supplies the light, so leave it out of the actor's own directional light.
 - **`actor.flash` and the camera's `roll`.** A flash is `SetFlash(id, r, g, b)`,
   sRGB, sent only when given; the bridge keeps it in the actor's colour row
   with its tint. The camera sends `SetCamera` while its roll is 0, so an older

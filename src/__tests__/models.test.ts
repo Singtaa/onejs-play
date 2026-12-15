@@ -833,6 +833,34 @@ describe("an actor's colours", () => {
         expect(() => { boo.flash = "#ffffff" }).toThrow(/flash needs a newer OneJS/)
     })
 
+    it("wraps only the chosen actor's sun at spawn and when toggled", () => {
+        const { scene } = createScene()
+        const plain = scene.spawn(MODEL)
+        expect(plain.sunWrap).toBe(false)
+        expect(of("SetActorSunWrap")).toHaveLength(0)
+        const suns = of("SetSun").length
+        const hero = scene.spawn(MODEL, { sunWrap: true })
+        expect(hero.sunWrap).toBe(true)
+        expect(last("SetActorSunWrap")).toEqual(["SetActorSunWrap", hero.id, true])
+        hero.sunWrap = false
+        expect(last("SetActorSunWrap")).toEqual(["SetActorSunWrap", hero.id, false])
+        expect(hero.sunWrap).toBe(false)
+        plain.sunWrap = true
+        expect(last("SetActorSunWrap")).toEqual(["SetActorSunWrap", plain.id, true])
+        expect(of("SetSun")).toHaveLength(suns)
+        expect(of("SetActorLight")).toHaveLength(0)
+    })
+
+    it("lets an older host draw plain actors and cleans up a refused sun wrap", () => {
+        missing = new Set(["SetActorSunWrap"])
+        const { scene } = createScene()
+        const plain = scene.spawn(MODEL, { sunWrap: false })
+        expect(() => scene.spawn(MODEL, { sunWrap: true })).toThrow(/sunWrap needs a newer OneJS/)
+        expect(of("Destroy")).toHaveLength(1)
+        expect(() => { plain.sunWrap = true }).toThrow(/sunWrap needs a newer OneJS/)
+        expect(plain.sunWrap).toBe(false)
+    })
+
     it("lights an actor of its own, at spawn and after, as sRGB along the way it shines, and gives it back to the scene with null", () => {
         const { scene } = createScene()
         const boo = scene.spawn(MODEL, { light: { ambient: "#808080", color: "#ffffff", direction: [0, -1, 0] } })

@@ -572,6 +572,8 @@ export interface SpawnOptions {
     shine?: number
     /** Its own light, in place of the scene's ambient and baked light: see `actor.light`. */
     light?: ActorLight | null
+    /** Wrap the scene sun's diffuse light on this actor. Off by default. See `actor.sunWrap`. */
+    sunWrap?: boolean
     /** Up to four colours painted through its model's `colorMask`. */
     colors?: readonly ColorInput[]
     /** A texture drawn on it in place of its model's own: see `actor.texture`. */
@@ -680,6 +682,14 @@ export interface Actor {
      *     hero.light = { ambient: "#3a3026", color: "#a88a60", direction: [0.2, -1, 0.1] }
      */
     light: ActorLight | null
+    /**
+     * Give the scene sun the soft directional curve of `actor.light` on this
+     * actor alone. The sun keeps its colour, intensity, shadows and highlights.
+     * Leave the sun out of `actor.light` so it lights the actor only once.
+     * On lit ModelLit surfaces in URP this takes the place of a mesh's `wrap`.
+     * Off by default.
+     */
+    sunWrap: boolean
     /**
      * Up to four colours painted through its model's `colorMask`: the first
      * where the mask is red, then green, blue and its alpha. Each is
@@ -2100,6 +2110,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
             if (typeof b.SetTint !== "function") throw new Error(`[oj] an actor's ${what} needs a newer OneJS: this host's ModelBridge cannot colour an actor (it came with runtime 1.9).`)
         }
         let light: ActorLight | null = null
+        let sunWrap = false
         const setLight = (next: ActorLight | null) => {
             if (typeof b.SetActorLight !== "function") throw new Error("[oj] actor.light needs a newer OneJS: this host's ModelBridge cannot light an actor of its own (it came with runtime 1.10).")
             if (next === null) {
@@ -2229,6 +2240,15 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
             set shine(v: number) { setShine(v) },
             get light() { return light },
             set light(l: ActorLight | null) { setLight(l) },
+            get sunWrap() { return sunWrap },
+            set sunWrap(on: boolean) {
+                if (typeof on !== "boolean") throw new Error("[oj] actor.sunWrap must be true or false")
+                if (sunWrap === on) return
+                bridgeCall(b, "SetActorSunWrap", () => b.SetActorSunWrap(id, on), () => {
+                    throw new Error("[oj] actor.sunWrap needs a newer OneJS runtime to wrap the scene sun")
+                })
+                sunWrap = on
+            },
             get texture() { return texture },
             set texture(t: Texture | null) { setTexture(t) },
             setTexture(next, options) {
@@ -2288,6 +2308,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
             if (o.flash !== undefined) setFlash(o.flash)
             if (o.shine !== undefined) setShine(o.shine)
             if (o.light !== undefined && o.light !== null) setLight(o.light)
+            if (o.sunWrap !== undefined) actor.sunWrap = o.sunWrap
             if (o.colors !== undefined) setColors(o.colors)
             if (o.texture !== undefined && o.texture !== null) setTexture(o.texture)
             for (const part of o.hide ?? []) showPart("hide", part, false)
