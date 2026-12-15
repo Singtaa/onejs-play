@@ -100,9 +100,23 @@ describe("createDomInputAdapter", () => {
         const view = fakeView()
         createDomInputAdapter(input.sink, { view })
 
+        const up = keyEvent("ArrowUp")
+        view.fire("keydown", up)
+        expect(up.preventDefault).toHaveBeenCalled()
+
+        // Space scrolls from its keypress, and a cancelled keydown cancels the
+        // keypress too, which is where Unity's text input reads the character:
+        // a TextField dropped every space (primoeden-three Mac (2), 15 Dec).
+        // So Space's keydown is left alone and its keypress is cancelled.
         const space = keyEvent("Space")
         view.fire("keydown", space)
-        expect(space.preventDefault).toHaveBeenCalled()
+        expect(space.preventDefault).not.toHaveBeenCalled()
+        const typed = keyEvent("Space")
+        view.fire("keypress", typed)
+        expect(typed.preventDefault).toHaveBeenCalled()
+        const letterTyped = keyEvent("KeyA")
+        view.fire("keypress", letterTyped)
+        expect(letterTyped.preventDefault).not.toHaveBeenCalled()
 
         // Tab must stay live or keyboard focus is trapped inside the frame.
         const tab = keyEvent("Tab")
@@ -140,6 +154,9 @@ describe("createDomInputAdapter", () => {
         const kept = { preventDefault: vi.fn() }
         left.fire("contextmenu", kept)
         expect(kept.preventDefault).not.toHaveBeenCalled()
+        const space = keyEvent("Space")
+        left.fire("keypress", space)
+        expect(space.preventDefault).not.toHaveBeenCalled()
     })
 
     // learn Mac, 6 Nov: "both buttons walk forward" missed the second button. By the Pointer Events
@@ -234,6 +251,10 @@ describe("createDomInputAdapter", () => {
         view.fire("keydown", keyEvent("KeyA"))
         input.beginFrame()
         expect(b(input).GetKeyDown("A")).toBe(false)
+        // A detached adapter leaves the page's Space alone again.
+        const space = keyEvent("Space")
+        view.fire("keypress", space)
+        expect(space.preventDefault).not.toHaveBeenCalled()
     })
 })
 
