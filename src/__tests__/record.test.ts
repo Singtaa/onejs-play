@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest"
-import { createRecord, record, type RecordEvent } from "../record"
+import { createRecord, record, type RecordAttached, type RecordEvent, type RecordMoment } from "../record"
 import * as oj from "../index"
 
 /** A host whose tasks and clock are stepped by hand, keeping what reached the recorder. */
@@ -210,6 +210,124 @@ describe("record.pickPath: what a stroke went round", () => {
     })
 })
 
+/** A host for the context half: what the cart attached, and how often its offers changed. */
+function contextHost(listening = true) {
+    const attached: RecordAttached[] = []
+    let changes = 0
+    let now = 2000
+    let on = listening
+    const recorder = createRecord({
+        sink: () => null,
+        schedule: () => {},
+        now: () => now,
+        attachSink: () => (on ? (c) => { attached.push(c) } : null),
+        offersChanged: () => { changes++ },
+    })
+    return { recorder, attached, changes: () => changes, tick: (ms: number) => { now += ms }, listen: (v: boolean) => { on = v } }
+}
+
+const STROKE: RecordMoment = { kind: "stroke", t: 1500, stroke: 3, shape: "ring", at: [0.42, 0.61] }
+
+describe("record.context: where things stand at a recorder's moments", () => {
+    it("answers a moment with the cart's fields, copied as they were when asked", async () => {
+        const h = contextHost()
+        const p = { x: 12.1, y: 0, z: -40.3 }
+        const seen: RecordMoment[] = []
+        h.recorder.context((m) => { seen.push(m); return { zone: "Old Crypt, floor 2", pos: [p.x, p.y, p.z], p } })
+        const answer = h.recorder.contextAt(STROKE)
+        p.x = 99
+        expect(await answer).toEqual({ zone: "Old Crypt, floor 2", pos: [12.1, 0, -40.3], p: { x: 12.1, y: 0, z: -40.3 } })
+        expect(seen).toEqual([STROKE])
+    })
+
+    it("waits for a promise, and answers null for no context, null, a throw, a rejection, an array or too many bytes", async () => {
+        const h = contextHost()
+        expect(await h.recorder.contextAt(STROKE)).toBe(null)
+        h.recorder.context(async () => ({ seed: "dw-7f31" }))
+        expect(await h.recorder.contextAt(STROKE)).toEqual({ seed: "dw-7f31" })
+        for (const fn of [() => null, () => { throw new Error("no") }, async () => { throw new Error("no") }, () => [1, 2] as unknown as Record<string, unknown>,
+            () => ({ big: "x".repeat(4100) })]) {
+            h.recorder.context(fn)
+            expect(await h.recorder.contextAt(STROKE)).toBe(null)
+        }
+    })
+
+    it("offers start, stroke and end unless the cart names its own, ticks whole seconds 1 to 600, and says each change", () => {
+        const h = contextHost()
+        expect(h.recorder.offers()).toBe(null)
+        h.recorder.context(() => ({}))
+        expect(h.recorder.offers()).toEqual({ on: ["start", "stroke", "end"] })
+        h.recorder.context(() => ({}), { on: ["stroke", "stroke", "tick", "", 7 as unknown as string], every: 4.6 })
+        expect(h.recorder.offers()).toEqual({ on: ["stroke", "tick"], every: 5 })
+        h.recorder.context(() => ({}), { every: 0 })
+        expect(h.recorder.offers()!.every).toBe(1)
+        h.recorder.context(() => ({}), { every: 9000 })
+        expect(h.recorder.offers()!.every).toBe(600)
+        h.recorder.context(() => ({}), { on: Array.from({ length: 20 }, (_, i) => "k" + i) })
+        expect(h.recorder.offers()!.on.length).toBe(16)
+        h.recorder.context(() => ({}), { every: Number.NaN })
+        expect(h.recorder.offers()).toEqual({ on: ["start", "stroke", "end"] })
+        expect(h.changes()).toBe(6)
+    })
+
+    it("lets a later context replace an earlier one, and an old take-back leave the new one alone", async () => {
+        const h = contextHost()
+        const offFirst = h.recorder.context(() => ({ from: "first" }))
+        const offSecond = h.recorder.context(() => ({ from: "second" }), { on: ["end"] })
+        offFirst()
+        expect(await h.recorder.contextAt(STROKE)).toEqual({ from: "second" })
+        expect(h.changes()).toBe(2)
+        offSecond()
+        expect(h.recorder.offers()).toBe(null)
+        expect(await h.recorder.contextAt(STROKE)).toBe(null)
+        expect(h.changes()).toBe(3)
+    })
+})
+
+describe("record.attach: where things stand, on the cart's own account", () => {
+    it("sends its fields with the label and the cart's time, copied, and the label cut at 64", () => {
+        const h = contextHost()
+        const pos = [3, -8, 14]
+        h.recorder.attach("entered room", { zone: "Old Crypt, floor 3", pos })
+        pos[0] = 0
+        h.recorder.attach("x".repeat(80), { level: 7 })
+        expect(h.attached).toEqual([
+            { t: 2000, why: "entered room", fields: { zone: "Old Crypt, floor 3", pos: [3, -8, 14] } },
+            { t: 2000, why: "x".repeat(64), fields: { level: 7 } },
+        ])
+    })
+
+    it("with no fields asks the context function now, with an attach moment", async () => {
+        const h = contextHost()
+        const seen: RecordMoment[] = []
+        h.recorder.context((m) => { seen.push(m); return { zone: "Old Crypt" } })
+        h.tick(250)
+        h.recorder.attach("door opened")
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(seen).toEqual([{ kind: "attach", t: 2250, why: "door opened" }])
+        expect(h.attached).toEqual([{ t: 2250, why: "door opened", fields: { zone: "Old Crypt" } }])
+    })
+
+    it("sends nothing while nobody records, without a label, with no context to ask, or with fields it cannot send", async () => {
+        const h = contextHost(false)
+        let read = 0
+        h.recorder.context(() => { read++; return { a: 1 } })
+        h.recorder.attach("door opened")
+        h.recorder.attach("door opened", { a: 1 })
+        expect(read).toBe(0)
+        h.listen(true)
+        h.recorder.attach("", { a: 1 })
+        h.recorder.attach("too big", { big: "x".repeat(4100) })
+        h.recorder.attach("a list", [1, 2] as unknown as Record<string, unknown>)
+        h.recorder.context(() => null)
+        h.recorder.attach("nothing to say")
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(h.attached).toEqual([])
+    })
+})
+
 describe("record, as a cart imports it", () => {
     const g = globalThis as { __ojRecord?: unknown, __ojRecordUnder?: (x: number, y: number) => unknown, __ojRecordPicks?: () => boolean,
         __ojRecordUnderPath?: (path: number[][], shape: string) => unknown }
@@ -256,5 +374,28 @@ describe("record, as a cart imports it", () => {
         off()
         expect(g.__ojRecordUnder!(0.5, 0.5)).toBe(null)
         expect(g.__ojRecordUnderPath!([[0.4, 0.4], [0.6, 0.4], [0.6, 0.6]], "ring")).toBe(null)
+    })
+
+    it("tells the sandbox its context's moments, answers its moments, and attaches through hidden globals", async () => {
+        const h = globalThis as { __ojRecordOffers?: () => unknown, __ojRecordContext?: (m: RecordMoment) => Promise<unknown>,
+            __ojRecordOffersChanged?: () => void, __ojRecordAttach?: (c: RecordAttached) => void }
+        expect(Object.keys(globalThis)).not.toContain("__ojRecordOffers")
+        expect(Object.keys(globalThis)).not.toContain("__ojRecordContext")
+        let told = 0
+        h.__ojRecordOffersChanged = () => { told++ }
+        const off = record.context(() => ({ zone: "Old Crypt" }), { every: 5 })
+        expect(told).toBe(1)
+        expect(h.__ojRecordOffers!()).toEqual({ on: ["start", "stroke", "end"], every: 5 })
+        expect(await h.__ojRecordContext!(STROKE)).toEqual({ zone: "Old Crypt" })
+        const got: RecordAttached[] = []
+        record.attach("level up", { level: 7 })
+        h.__ojRecordAttach = (c) => { got.push(c) }
+        record.attach("level up", { level: 7 })
+        expect(got.map((c) => [c.why, c.fields])).toEqual([["level up", { level: 7 }]])
+        off()
+        expect(told).toBe(2)
+        expect(h.__ojRecordOffers!()).toBe(null)
+        delete h.__ojRecordOffersChanged
+        delete h.__ojRecordAttach
     })
 })

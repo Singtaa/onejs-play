@@ -34,6 +34,21 @@
  *
  * `record.on()` says whether a recorder listens now, for a cart that would
  * gather something only to record it: check it, and skip the work when off.
+ *
+ * `record.context(fn, { on, every })` says where things stand, for a recorder
+ * that keeps it beside the note: at its start, at each stroke the person lets
+ * go of, at its end, every `every` seconds, as the cart names them. `fn`
+ * gets the moment (its kind, its time on the cart's clock, and for a stroke
+ * where it is, 0 to 1 of the window, null when outside it) and returns the
+ * fields, a promise of them, or null. The cart picks what matters: a zone,
+ * a seed, where the player stands and faces.
+ *
+ *     record.context(() => ({ zone: zone.name, pos: [p.x, p.y, p.z], facing: heading }), { every: 5 })
+ *     record.attach("entered room")
+ *
+ * `record.attach(why, fields?)` says it on the cart's own account, labelled
+ * `why`: with no fields, what the context function says now. One context
+ * at a time; it returns a function that takes it back.
  */
 
 /** One thing that happened, on the cart's clock. */
@@ -77,6 +92,48 @@ export type RecordShape = "ring" | "line"
 /** What a cart answers for a stroke: its points, each [x, y] 0 to 1 from the window's top left. */
 export type RecordPathPick = (path: number[][], shape: RecordShape) => RecordPathHit[] | null | undefined
 
+/**
+ * A moment a recorder asks the cart about: "start", "stroke", "tick" and
+ * "end" from the recorder, "attach" from the cart's own record.attach.
+ */
+export interface RecordMoment {
+    kind: string
+    /** When, on the cart's clock. */
+    t: number
+    /** A stroke's number in the note. */
+    stroke?: number
+    /** A stroke's shape. */
+    shape?: "ring" | "line" | "point"
+    /** A stroke's middle, [x, y] 0 to 1 from the window's top left; null when it is outside the window. */
+    at?: number[] | null
+    /** record.attach's label. */
+    why?: string
+}
+
+/** What a cart says where things stand: fields of its choosing, or null for nothing. */
+export type RecordContext = (moment: RecordMoment) =>
+    Record<string, unknown> | null | undefined | Promise<Record<string, unknown> | null | undefined>
+
+export interface RecordContextOptions {
+    /** The moments to be asked at. Left out: "start", "stroke" and "end". */
+    on?: string[]
+    /** Seconds between "tick" moments, 1 to 600. Left out: none. */
+    every?: number
+}
+
+/** What the cart asks a recorder for: as the App Link's offers.context. */
+export interface RecordOffers {
+    on: string[]
+    every?: number
+}
+
+/** A context the cart sends on its own account. */
+export interface RecordAttached {
+    t: number
+    why: string
+    fields: Record<string, unknown>
+}
+
 /** Where the events go. The real one is `defaultHost`; tests step their own. */
 export interface RecordHost {
     /** The recorder's receiver, or null when nobody records. */
@@ -85,6 +142,10 @@ export interface RecordHost {
     schedule(flush: () => void): void
     /** The cart's clock, in milliseconds. */
     now(): number
+    /** The receiver of the cart's own contexts, or null when nobody records. */
+    attachSink?(): ((context: RecordAttached) => void) | null
+    /** Told when the cart's context or its moments change. */
+    offersChanged?(): void
 }
 
 /** The most events a task may queue; past it they are counted, not kept. */
@@ -101,6 +162,15 @@ const MAX_PATH_POINTS = 64
 /** A ring sampled with a point pick: a grid this many a side over its box; a line, this many along it. */
 const RING_GRID = 12
 const LINE_SAMPLES = 48
+/** One context's fields as JSON, at most: the App Link's limit. */
+const MAX_CONTEXT_BYTES = 4 * 1024
+/** A label's most characters. */
+const MAX_WHY = 64
+/** The most moment kinds a cart may name, and the longest. */
+const MAX_MOMENT_KINDS = 16
+const MAX_MOMENT_KIND = 32
+/** Asked at these when a cart names none. */
+const DEFAULT_MOMENTS = ["start", "stroke", "end"]
 /** Under this share a thing is left out. */
 const LEAST_SHARE = 0.02
 /** A cart's own path answer is read this far at most (every grass blade, say) before it is copied and ranked. */
@@ -129,6 +199,25 @@ export interface Recorder {
     underPath(path: number[][], shape: RecordShape): RecordPathHit[] | null
     /** True while a cart has a pick of either kind. */
     picks(): boolean
+    context(fn: RecordContext, options?: RecordContextOptions): () => void
+    attach(why: string, fields?: Record<string, unknown>): void
+    /** The moments the cart's context wants, or null with none. */
+    offers(): RecordOffers | null
+    /** The context function's answer for a moment, copied as JSON; null for none. */
+    contextAt(moment: RecordMoment): Promise<Record<string, unknown> | null>
+}
+
+/** A context's fields as a JSON copy: an object of at most MAX_CONTEXT_BYTES, else null. */
+function fieldsOf(v: unknown): Record<string, unknown> | null {
+    if (v === null || typeof v !== "object" || Array.isArray(v)) return null
+    let text: string | undefined
+    try {
+        text = JSON.stringify(v)
+    } catch {
+        return null
+    }
+    if (text === undefined || text.length > MAX_CONTEXT_BYTES) return null
+    return JSON.parse(text) as Record<string, unknown>
 }
 
 /** Whether (x, y) is inside the closed polygon `ring` (even-odd). */
@@ -177,6 +266,33 @@ export function createRecord(host: RecordHost): Recorder {
     let dropped = 0
     let pickFn: RecordPick | null = null
     let pathFn: RecordPathPick | null = null
+    let contextFn: RecordContext | null = null
+    let wants: RecordOffers | null = null
+
+    const changed = () => {
+        try {
+            host.offersChanged?.()
+        } catch {
+            // The host's listener went away; the cart goes on.
+        }
+    }
+
+    /**
+     * The context function's answer, copied; null when it has none, throws, or
+     * says too much. A plain answer is copied as it is given, a promise's
+     * when it settles.
+     */
+    const ask = async (moment: RecordMoment): Promise<Record<string, unknown> | null> => {
+        const fn = contextFn
+        if (!fn) return null
+        try {
+            const answer = fn(moment)
+            if (answer !== null && typeof answer === "object" && typeof (answer as { then?: unknown }).then === "function") return fieldsOf(await answer)
+            return fieldsOf(answer)
+        } catch {
+            return null
+        }
+    }
 
     /** A point pick's hits, copied and checked; null when none. */
     const pickAt = (x: number, y: number): RecordHit[] | null => {
@@ -299,6 +415,39 @@ export function createRecord(host: RecordHost): Recorder {
             return out.length > 0 ? out.slice(0, MAX_PATH_HITS) : null
         },
         picks: () => pickFn !== null || pathFn !== null,
+        context(fn, options = {}) {
+            const named = Array.isArray(options.on) ? options.on : DEFAULT_MOMENTS
+            const on = [...new Set(named.filter((k) => typeof k === "string" && k !== "" && k.length <= MAX_MOMENT_KIND))].slice(0, MAX_MOMENT_KINDS)
+            const every = typeof options.every === "number" && Number.isFinite(options.every)
+                ? Math.min(600, Math.max(1, Math.round(options.every))) : undefined
+            contextFn = fn
+            wants = every === undefined ? { on } : { on, every }
+            changed()
+            return () => {
+                if (contextFn !== fn) return
+                contextFn = null
+                wants = null
+                changed()
+            }
+        },
+        attach(why, fields) {
+            const sink = host.attachSink?.() ?? null
+            if (sink === null || typeof why !== "string" || why === "") return
+            const label = why.slice(0, MAX_WHY)
+            const t = host.now()
+            const send = (copy: Record<string, unknown> | null) => {
+                if (copy === null) return
+                try {
+                    sink({ t, why: label, fields: copy })
+                } catch {
+                    // The receiver went away; the cart goes on.
+                }
+            }
+            if (fields !== undefined) send(fieldsOf(fields))
+            else void ask({ kind: "attach", t, why: label }).then(send)
+        },
+        offers: () => (wants === null ? null : { ...wants, on: [...wants.on] }),
+        contextAt: ask,
     }
 }
 
@@ -319,6 +468,14 @@ const defaultHost: RecordHost = {
         else setTimeout(flush, 0)
     },
     now: clock,
+    attachSink() {
+        const sink = (globalThis as { __ojRecordAttach?: unknown }).__ojRecordAttach
+        return typeof sink === "function" ? sink as (context: RecordAttached) => void : null
+    },
+    offersChanged() {
+        const told = (globalThis as { __ojRecordOffersChanged?: unknown }).__ojRecordOffersChanged
+        if (typeof told === "function") (told as () => void)()
+    },
 }
 
 const recorder = createRecord(defaultHost)
@@ -335,6 +492,14 @@ Object.defineProperty(globalThis, "__ojRecordUnderPath", {
 })
 Object.defineProperty(globalThis, "__ojRecordPicks", {
     value: () => recorder.picks(),
+    configurable: true,
+})
+Object.defineProperty(globalThis, "__ojRecordOffers", {
+    value: () => recorder.offers(),
+    configurable: true,
+})
+Object.defineProperty(globalThis, "__ojRecordContext", {
+    value: (moment: RecordMoment) => recorder.contextAt(moment),
     configurable: true,
 })
 
@@ -367,3 +532,24 @@ record.pickPath = (fn: RecordPathPick): (() => void) => recorder.pickPath(fn)
 
 /** True while a recorder listens: a cart can skip gathering what it would only record. */
 record.on = (): boolean => defaultHost.sink() !== null
+
+/**
+ * Says where things stand at the moments a recorder asks about: `fn` gets the
+ * moment and returns fields of the cart's choosing (a zone, a seed, a
+ * position), a promise of them, or null. `on` names the moments ("start",
+ * "stroke", "end" when left out; "tick" with `every` seconds). Returns a
+ * function that takes it back.
+ *
+ *     record.context(() => ({ zone: zone.name, pos: [p.x, p.y, p.z] }), { on: ["start", "stroke", "end"], every: 5 })
+ */
+record.context = (fn: RecordContext, options?: RecordContextOptions): (() => void) => recorder.context(fn, options)
+
+/**
+ * Says where things stand on the cart's own account, labelled `why`, while
+ * a recorder listens: these fields, or with none the context function's
+ * answer now. Free when nothing records.
+ *
+ *     record.attach("entered room")
+ *     record.attach("level up", { level: 7 })
+ */
+record.attach = (why: string, fields?: Record<string, unknown>): void => recorder.attach(why, fields)
