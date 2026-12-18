@@ -132,8 +132,69 @@ describe("record.pick", () => {
     })
 })
 
+describe("record.pickPath: what a stroke went round", () => {
+    /** A loop round (cx, cy), radius r, 0 to 1 of the window. */
+    const ring = (cx: number, cy: number, r: number) => Array.from({ length: 32 }, (_, i) => [cx + r * Math.cos((i / 32) * Math.PI * 2), cy + r * Math.sin((i / 32) * Math.PI * 2)])
+
+    it("with only a point pick, samples inside the ring: each thing's share, whole when its box is inside, under 2% left out", () => {
+        const h = host()
+        // A boar in the middle (its box inside the ring), grass round it, and the sky top left, outside the ring.
+        h.recorder.pick((x, y) => {
+            if (x < 0.1 && y < 0.1) return [{ id: "sky", kind: "sky" }]
+            if (Math.abs(x - 0.5) < 0.05 && Math.abs(y - 0.5) < 0.05) return [{ id: "mob:4", kind: "actor", name: "Boar", screen: [0.45, 0.45, 0.1, 0.1] }]
+            return [{ id: "grass:c1", kind: "grass", screen: [0, 0, 1, 1] }]
+        })
+        const hits = h.recorder.underPath(ring(0.5, 0.5, 0.2), "ring")!
+        expect(hits.map((x) => [x.id, x.inside])).toEqual([["grass:c1", "part"], ["mob:4", "whole"]])
+        expect(hits[0].share + hits[1].share).toBeCloseTo(1, 1)
+        expect(hits[1].share).toBeGreaterThan(0.02)
+        expect(hits[1].share).toBeLessThan(0.2)
+        expect(hits.some((x) => x.id === "sky")).toBe(false)
+    })
+
+    it("a line: sampled along it, everything part", () => {
+        const h = host()
+        h.recorder.pick((x) => [x < 0.5 ? { id: "a", kind: "prop", screen: [0.3, 0.4, 0.05, 0.05] } : { id: "b", kind: "prop" }])
+        const hits = h.recorder.underPath([[0.2, 0.5], [0.5, 0.5], [0.8, 0.5]], "line")!
+        expect(hits.map((x) => [x.id, x.share, x.inside])).toEqual([["a", 0.5, "part"], ["b", 0.5, "part"]])
+    })
+
+    it("a cart's own pickPath answers instead, checked, ranked and capped at 16", () => {
+        const h = host()
+        h.recorder.pick(() => [{ id: "not asked", kind: "prop" }])
+        let got: unknown = null
+        h.recorder.pickPath((path, shape) => {
+            got = [path.length, shape]
+            return [
+                { id: "leaf:3", kind: "leaf", share: 0.1, inside: "whole" },
+                { id: "tree:8", kind: "prop", share: 0.6, inside: "part", group: { kind: "leaves", count: 40 } },
+                { id: "no share", kind: "prop" } as never,
+                { id: "odd", kind: "prop", share: 3, inside: "sideways" } as never,
+                ...Array.from({ length: 20 }, (_, i) => ({ id: `p:${i}`, kind: "prop", share: 0.01, inside: "part" as const })),
+            ]
+        })
+        const hits = h.recorder.underPath([...ring(0.5, 0.5, 0.1), [Number.NaN, 1]], "ring")!
+        expect(got).toEqual([32, "ring"])
+        expect(hits.length).toBe(16)
+        expect(hits.slice(0, 3).map((x) => [x.id, x.share, x.inside])).toEqual([["odd", 1, "part"], ["tree:8", 0.6, "part"], ["leaf:3", 0.1, "whole"]])
+        expect(hits[1].group).toEqual({ kind: "leaves", count: 40 })
+        expect(h.recorder.picks()).toBe(true)
+    })
+
+    it("null for no pick, a path too short, a shape it does not know, or a pick that throws", () => {
+        const h = host()
+        expect(h.recorder.underPath(ring(0.5, 0.5, 0.2), "ring")).toBe(null)
+        h.recorder.pick(() => [{ id: "a", kind: "prop" }])
+        expect(h.recorder.underPath([[0.5, 0.5]], "ring")).toBe(null)
+        expect(h.recorder.underPath(ring(0.5, 0.5, 0.2), "blob" as never)).toBe(null)
+        h.recorder.pickPath(() => { throw new Error("no id frame yet") })
+        expect(h.recorder.underPath(ring(0.5, 0.5, 0.2), "ring")).toBe(null)
+    })
+})
+
 describe("record, as a cart imports it", () => {
-    const g = globalThis as { __ojRecord?: unknown, __ojRecordUnder?: (x: number, y: number) => unknown, __ojRecordPicks?: () => boolean }
+    const g = globalThis as { __ojRecord?: unknown, __ojRecordUnder?: (x: number, y: number) => unknown, __ojRecordPicks?: () => boolean,
+        __ojRecordUnderPath?: (path: number[][], shape: string) => unknown }
     afterEach(() => { delete g.__ojRecord })
 
     it("is a silent no-op with no receiver: a cart in Unity after eject, or a page nobody records", async () => {
@@ -171,7 +232,11 @@ describe("record, as a cart imports it", () => {
         const off = record.pick(() => [{ id: "ground", kind: "ground", pos: [1, 0, 2] }])
         expect(g.__ojRecordPicks!()).toBe(true)
         expect(g.__ojRecordUnder!(0.5, 0.5)).toEqual([{ id: "ground", kind: "ground", pos: [1, 0, 2] }])
+        expect(Object.keys(globalThis)).not.toContain("__ojRecordUnderPath")
+        expect(g.__ojRecordUnderPath!([[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]], "ring")).toEqual([
+            { id: "ground", kind: "ground", pos: [1, 0, 2], share: 1, inside: "part" }])
         off()
         expect(g.__ojRecordUnder!(0.5, 0.5)).toBe(null)
+        expect(g.__ojRecordUnderPath!([[0.4, 0.4], [0.6, 0.4], [0.6, 0.6]], "ring")).toBe(null)
     })
 })

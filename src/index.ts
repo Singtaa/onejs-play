@@ -235,7 +235,7 @@ export { show } from "./show"
 
 // What happens in a cart, timed, for a tool recording the playtest (record.ts).
 export { record } from "./record"
-export type { RecordEvent, RecordHit, RecordPick } from "./record"
+export type { RecordEvent, RecordHit, RecordPick, RecordPathHit, RecordPathPick, RecordShape } from "./record"
 
 // The file the editor has open, so a cart can render what the learner reads (editor-file.ts).
 export { useEditorFile } from "./editor-file"
