@@ -8,6 +8,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
+import { READ_RENDERER, blankPng, drawingProblems } from "./drawing.mjs"
 import { build } from "./game.mjs"
 import { ensureRuntime, serve, streamingFetcher } from "./local.mjs"
 import { unservableAssets } from "./assets.mjs"
@@ -29,8 +30,11 @@ const DEFAULT_WINDOW = [960, 540]
  * the window, so a point a game lays something out at is the point to click.
  */
 export class Game {
-    constructor({ root, browser, server, manifest, say }) {
+    constructor({ root, browser, server, manifest, gpu = false, say }) {
         this.root = root
+        this.gpu = gpu
+        /** The renderer WebGL drew on once the game started, or undefined before noteRenderer(). */
+        this.renderer = undefined
         this.browser = browser
         this.server = server
         this.manifest = manifest
@@ -303,8 +307,29 @@ export class Game {
     }
 
     /** A screenshot of the page, PNG, written to `file` (default under .oj/). */
-    shot(file = path.join(".oj", `shot-${Date.now()}.png`)) {
-        return this.browser.screenshot(path.resolve(this.root, file))
+    async shot(file = path.join(".oj", `shot-${Date.now()}.png`)) {
+        const written = await this.browser.screenshot(path.resolve(this.root, file))
+        // The first blank one ends the run: past it, every still is a lie (#17).
+        if (blankPng(fs.readFileSync(written))) throw new Error(`the screenshot ${written} is blank, every pixel transparent: the page drew nothing into it`)
+        return written
+    }
+
+    /** Reads the renderer WebGL draws on, once the game has started, and says it. */
+    async noteRenderer() {
+        this.renderer = await this.browser.eval(READ_RENDERER)
+        this.say(`drawing on ${this.renderer ?? "nothing: the page can make no WebGL context"}`)
+    }
+
+    /**
+     * What says the run did not really draw, as lines (drawing.mjs): a lost
+     * context, a renderer that changed since noteRenderer(), or with --gpu a
+     * software one.
+     */
+    async drawingProblems() {
+        const lost = await this.browser.eval("globalThis.__ojContextLost ?? []")
+        if (this.renderer === undefined) return drawingProblems({ before: null, lost })
+        const after = await this.browser.eval(READ_RENDERER)
+        return drawingProblems({ before: this.renderer, after, lost, gpu: this.gpu })
     }
 }
 
@@ -376,10 +401,11 @@ export async function start(root, { headless = true, gpu = false, window: size, 
         server.close()
         throw error
     }
-    const game = new Game({ root, browser, server, manifest, say })
+    const game = new Game({ root, browser, server, manifest, gpu, say })
     const navigated = Date.now()
     try {
         await browser.countFrames()
+        await browser.watchDrawing()
         await browser.navigate(server.url)
     } catch (error) {
         const page = await browser.describe?.().catch(() => null)

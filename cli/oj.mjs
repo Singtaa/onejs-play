@@ -146,6 +146,18 @@ const say = (line) => console.error(`[${BIN}] ${line}`)
  * and says the closing line when a step was slow or did not finish. The exit
  * code stays the run's own verdict; the sweep fails a run whose close hung.
  */
+/**
+ * Whether the run really drew (#17): says each problem and answers false when
+ * WebGL lost its context, changed renderer, or drew in software under --gpu.
+ */
+async function drew(game, say) {
+    const problems = await game.drawingProblems()
+    if (problems.length === 0) return true
+    say(`${problems.length} drawing problem(s):`)
+    for (const p of problems) console.error("  " + p)
+    return false
+}
+
 async function closeRun(game, { record }) {
     const closing = new Closing()
     if (record) await closing.stepAsync("record", () => keepRecorded(game))
@@ -273,6 +285,7 @@ async function main() {
             try {
                 const ms = await game.ready()
                 say(`cart started in ${ms} ms`)
+                await game.noteRenderer()
                 const unwatch = flags.watch ? watch(root, game, say) : () => {}
                 if (headed || flags.watch) {
                     say("running; Ctrl-C to stop")
@@ -286,6 +299,7 @@ async function main() {
                     const text = await game.read()
                     if (text.length > 0) say(`on screen: ${JSON.stringify(text.slice(0, 12))}`)
                 }
+                if (!(await drew(game, say))) return 1
                 if (game.errors.length > 0) {
                     say(`${game.errors.length} console error(s):`)
                     for (const e of game.errors.slice(0, 10)) console.error("  " + e)
@@ -320,6 +334,7 @@ async function main() {
                 const play = (async () => {
                     const ms = await game.ready()
                     say(`cart started in ${ms} ms`)
+                    await game.noteRenderer()
                     if (script) await runScript(script, game)
                     else await game.wait(Number(flags.for ?? 2) * 1000)
                 })()
@@ -331,6 +346,8 @@ async function main() {
                     say(`interrupted by ${signalled}`)
                     return 1
                 }
+                // Before everything else: a run that did not draw makes every other answer moot.
+                if (!(await drew(game, say))) return 1
                 if (game.errors.length > 0) {
                     say(`${game.errors.length} console error(s):`)
                     for (const e of game.errors.slice(0, 10)) console.error("  " + e)

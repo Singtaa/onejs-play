@@ -10,6 +10,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { CLOSE_MS, Closing, Hung, alive, bounded, left, listed, memory, removeWithin } from "./closing.mjs"
+import { WATCH_DRAWING } from "./drawing.mjs"
 import { makeTemp, tempRoot } from "./temp.mjs"
 
 const CANDIDATES = {
@@ -902,6 +903,11 @@ export class Browser {
      */
     async countFrames() {
         await this.send("Page.addScriptToEvaluateOnNewDocument", { source: "globalThis.__ojFrames = { n: 0, since: performance.now() }; (function frame() { __ojFrames.n++; requestAnimationFrame(frame) })()" })
+    }
+
+    /** Hears every lost WebGL context in the page (drawing.mjs). Asked before the page is navigated. */
+    async watchDrawing() {
+        await this.send("Page.addScriptToEvaluateOnNewDocument", { source: WATCH_DRAWING })
     }
 
     /** How fast the page has drawn since it started, as a phrase, or why it is not known; asked for 3 s at most, so a stalled page does not hold the close. */

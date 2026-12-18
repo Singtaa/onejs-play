@@ -1074,6 +1074,20 @@ a screenshot lands in `.oj/failed.png`; call `shot(file)` for one otherwise.
 copy from. With no script, `ojplay test` lets the cart run `--for` seconds
 (default 2) and applies the same checks.
 
+**A run that did not draw fails, before any other check** (`cli/drawing.mjs`,
+#17). One night on a PC, a run from session 0 lost its GPU and wrote 168 fully
+transparent stills, each passed with no errors. So a run says the renderer WebGL
+gets once the cart starts (`drawing on ANGLE (...)`) and reads it again at the
+end; it fails if the renderer changed, or, with `--gpu`, if it is software
+(SwiftShader, llvmpipe, Microsoft Basic Render Driver). It hears every GPU
+context the page loses: the container draws with WebGPU where there is a GPU
+and WebGL 2 where there is not, so a lost WebGPU device and a lost WebGL context
+both fail the run, with when. `shot(file)` stops the run at the first still
+whose every pixel is transparent black, and keeps the file. Killing Chrome's
+GPU process under a `--gpu` run on a Mac on 18 Dec was heard only as the WebGPU
+device's loss; the still taken after it was opaque white, not blank, so the
+loss is the check that caught it.
+
 **`ojplay bake` writes the light files a cart names.** It runs the cart on
 this machine's GPU with the page given a light host (`LIGHT_RECORDER` in
 `cli/local.mjs`, handed to the container by `host/boot.mjs` before the cart

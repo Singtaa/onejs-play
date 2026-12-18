@@ -330,6 +330,52 @@ describe("the sweep's runtime line gate", () => {
     })
 })
 
+describe("a run that did not draw (#17)", () => {
+    /** A cart in a folder of its own: `index` its code, `playtest` its script or none. */
+    function cart(index: string, playtest?: string): string {
+        const dir = makeTemp("oj-drawing-")
+        fs.writeFileSync(path.join(dir, "oj.json"), JSON.stringify({ schema: 1, name: "Drawing", entry: "index.tsx", runtime: "1.0" }))
+        fs.writeFileSync(path.join(dir, "index.tsx"), index)
+        if (playtest) fs.writeFileSync(path.join(dir, "playtest.mjs"), playtest)
+        return dir
+    }
+
+    async function failsSaying(dir: string, said: RegExp) {
+        try {
+            const result = await sweepOne(dir)
+            if (result.waits !== null) throw new Error(`waits for ${result.waits}`)
+            expect(result.code, result.output).toBe(1)
+            expect(result.output).toMatch(said)
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true })
+        }
+    }
+
+    // Headless without --gpu the container draws with WebGL 2, and the cart shares the page.
+    it("fails a cart whose WebGL context is lost under it, and says when", async () => {
+        await failsSaying(cart(`setTimeout(() => {
+    const canvas = (globalThis as any).document.querySelector("canvas")
+    canvas.getContext("webgl2").getExtension("WEBGL_lose_context").loseContext()
+}, 300)
+`), /lost its WebGL context at \d+\.\d s, so what it showed after that was not drawn/)
+    }, RUN_MS + 30_000)
+
+    // What a GPU lost under a run is, not a stand-in for it: the GPU process
+    // killed outright. On this Mac on 18 Dec with --gpu the container drew
+    // with WebGPU and only the device's loss was heard; without it, WebGL's.
+    it("fails a run whose GPU process is killed under it", async () => {
+        await failsSaying(cart("export {}\n", `export default async function (game) {
+    await game.wait(500)
+    const known = await game.browser.processes()
+    const gpu = (known.list ?? []).filter((p) => p.type === "GPU")
+    if (gpu.length === 0) throw new Error("no GPU process to kill: " + JSON.stringify(known))
+    for (const p of gpu) process.kill(p.id, "SIGKILL")
+    await game.wait(3000)
+}
+`), /the page lost its (WebGL context|WebGPU device)/)
+    }, RUN_MS + 30_000)
+})
+
 describe("the CLI's own browser", () => {
     // A start that fails after Chrome is up used to leave it running, found
     // when a failed attach left a headless browser behind.
