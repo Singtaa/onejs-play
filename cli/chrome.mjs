@@ -958,13 +958,12 @@ const NAMED = {
     ArrowLeft: ["ArrowLeft", 37], ArrowUp: ["ArrowUp", 38], ArrowRight: ["ArrowRight", 39], ArrowDown: ["ArrowDown", 40],
     ShiftLeft: ["Shift", 16], ShiftRight: ["Shift", 16], ControlLeft: ["Control", 17], AltLeft: ["Alt", 18],
     Delete: ["Delete", 46], Home: ["Home", 36], End: ["End", 35], PageUp: ["PageUp", 33], PageDown: ["PageDown", 34],
+    // The punctuation keys of a US layout, with Windows' virtual key codes for them.
+    Semicolon: [";", 186, ";"], Equal: ["=", 187, "="], Comma: [",", 188, ","], Minus: ["-", 189, "-"], Period: [".", 190, "."],
+    Slash: ["/", 191, "/"], Backquote: ["`", 192, "`"], BracketLeft: ["[", 219, "["], Backslash: ["\\", 220, "\\"],
+    BracketRight: ["]", 221, "]"], Quote: ["'", 222, "'"],
 }
 
-/**
- * A DOM `code` (KeyA, Digit1, Space, ArrowLeft) as the key and virtual key
- * code Chrome wants beside it, plus the text the key types when it types
- * any: Enter types a carriage return, the way a real keyboard's does.
- */
 /**
  * Puts each GPU process in `list` (Chrome's own, Browser.processes) below
  * normal priority, and says so, or says what it could not lower. Headless
@@ -1035,6 +1034,11 @@ export function chromesOnMachine({ lister = process.platform === "win32" ? ["tas
     return `${count} Chrome processes in all`
 }
 
+/**
+ * A DOM `code` (KeyA, Digit1, Space, ArrowLeft) as the key and virtual key
+ * code Chrome wants beside it, plus the text the key types when it types
+ * any: Enter types a carriage return, the way a real keyboard's does.
+ */
 export function keyOf(code) {
     if (NAMED[code]) return NAMED[code][2] === undefined
         ? { key: NAMED[code][0], vk: NAMED[code][1] }

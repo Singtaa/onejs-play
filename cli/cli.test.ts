@@ -302,6 +302,11 @@ describe("the browser", () => {
         expect(keyOf("Space")).toEqual({ key: " ", vk: 32, text: " " })
         expect(keyOf("Enter")).toEqual({ key: "Enter", vk: 13, text: "\r" })
         expect(keyOf("ArrowLeft")).toEqual({ key: "ArrowLeft", vk: 37 })
+        expect(keyOf("Comma")).toEqual({ key: ",", vk: 188, text: "," })
+        expect(keyOf("BracketLeft")).toEqual({ key: "[", vk: 219, text: "[" })
+        expect(keyOf("Backslash")).toEqual({ key: "\\", vk: 220, text: "\\" })
+        for (const code of ["Semicolon", "Equal", "Minus", "Period", "Slash", "Backquote", "BracketRight", "Quote"])
+            expect(keyOf(code).text).toHaveLength(1)
         expect(() => keyOf("a")).toThrow(/DOM codes/)
     })
 
