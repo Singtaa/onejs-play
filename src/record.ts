@@ -23,6 +23,9 @@
  * point is 0 to 1 across and down the cart's window, from its top left, and
  * `fn` returns what is there, top first, or null. One pick at a time; it
  * returns a function that takes it back.
+ *
+ * `record.on()` says whether a recorder listens now, for a cart that would
+ * gather something only to record it: check it, and skip the work when off.
  */
 
 /** One thing that happened, on the cart's clock. */
@@ -204,3 +207,6 @@ export function record(kind: string, fields?: Record<string, unknown>): void {
  * Returns a function that takes the pick back.
  */
 record.pick = (fn: RecordPick): (() => void) => recorder.pick(fn)
+
+/** True while a recorder listens: a cart can skip gathering what it would only record. */
+record.on = (): boolean => defaultHost.sink() !== null

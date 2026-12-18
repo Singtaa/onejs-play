@@ -157,6 +157,14 @@ describe("record, as a cart imports it", () => {
         expect(typeof got[0]![0]!.t).toBe("number")
     })
 
+    it("says whether a recorder listens, as the receiver comes and goes", () => {
+        expect(record.on()).toBe(false)
+        g.__ojRecord = () => {}
+        expect(record.on()).toBe(true)
+        delete g.__ojRecord
+        expect(record.on()).toBe(false)
+    })
+
     it("answers the sandbox's pick through a hidden global", () => {
         expect(Object.keys(globalThis)).not.toContain("__ojRecordUnder")
         expect(g.__ojRecordPicks!()).toBe(false)
