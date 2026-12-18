@@ -358,7 +358,8 @@ record.pick = (fn: RecordPick): (() => void) => recorder.pick(fn)
 /**
  * Answers "what did this stroke go round (a ring) or over (a line)" while a
  * recorder listens: the stroke's points [x, y] 0 to 1 of the window; return
- * each thing with its share and whether it is inside whole, or null. Without
+ * each thing with its share and whether it is inside whole, largest first
+ * (past 256 the rest are not read), or null. Without
  * it, record.pick answers, sampled across the ring. Returns a function that
  * takes it back.
  */
