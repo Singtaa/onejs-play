@@ -159,7 +159,7 @@ describe("record.pickPath: what a stroke went round", () => {
         expect(hits.map((x) => [x.id, x.share, x.inside])).toEqual([["a", 0.5, "part"], ["b", 0.5, "part"]])
     })
 
-    it("a cart's own pickPath answers instead, checked, ranked and capped at 16", () => {
+    it("a cart's own pickPath answers instead, checked, ranked, under 2% left out, at most 16", () => {
         const h = host()
         h.recorder.pick(() => [{ id: "not asked", kind: "prop" }])
         let got: unknown = null
@@ -175,10 +175,28 @@ describe("record.pickPath: what a stroke went round", () => {
         })
         const hits = h.recorder.underPath([...ring(0.5, 0.5, 0.1), [Number.NaN, 1]], "ring")!
         expect(got).toEqual([32, "ring"])
-        expect(hits.length).toBe(16)
-        expect(hits.slice(0, 3).map((x) => [x.id, x.share, x.inside])).toEqual([["odd", 1, "part"], ["tree:8", 0.6, "part"], ["leaf:3", 0.1, "whole"]])
+        expect(hits.map((x) => [x.id, x.share, x.inside])).toEqual([["odd", 1, "part"], ["tree:8", 0.6, "part"], ["leaf:3", 0.1, "whole"]])
         expect(hits[1].group).toEqual({ kind: "leaves", count: 40 })
         expect(h.recorder.picks()).toBe(true)
+        // Twenty real ones: sixteen kept, the largest first, two places.
+        h.recorder.pickPath(() => Array.from({ length: 20 }, (_, i) => ({ id: `p:${i}`, kind: "prop", share: 0.03 + i * 0.01 + 0.0012, inside: "part" as const })))
+        const many = h.recorder.underPath(ring(0.5, 0.5, 0.1), "ring")!
+        expect(many.length).toBe(16)
+        expect(many[0]).toEqual({ id: "p:19", kind: "prop", share: 0.22, inside: "part" })
+        expect(many[15].id).toBe("p:4")
+    })
+
+    it("a ring run past the window's edge: shares are of the part that shows, not of the edge", () => {
+        const h = host()
+        // A prop along the left edge (x under 0.1), the ground elsewhere; the ring is centred on the edge, half off.
+        h.recorder.pick((x) => [x < 0.1 ? { id: "prop:edge", kind: "prop" } : { id: "ground", kind: "ground" }])
+        const hits = h.recorder.underPath(ring(0, 0.5, 0.2), "ring")!
+        const share = Object.fromEntries(hits.map((x) => [x.id, x.share]))
+        expect(share["prop:edge"]).toBeGreaterThan(0.4)
+        expect(share["prop:edge"]).toBeLessThan(0.65)
+        expect(share["prop:edge"] + share["ground"]).toBeCloseTo(1, 1)
+        // Wholly off the window: nothing.
+        expect(h.recorder.underPath(ring(-0.5, 0.5, 0.2), "ring")).toBe(null)
     })
 
     it("null for no pick, a path too short, a shape it does not know, or a pick that throws", () => {

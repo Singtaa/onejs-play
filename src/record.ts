@@ -103,6 +103,8 @@ const RING_GRID = 12
 const LINE_SAMPLES = 48
 /** Under this share a thing is left out. */
 const LEAST_SHARE = 0.02
+/** A cart's own path answer is read this far at most (every grass blade, say) before it is copied and ranked. */
+const MOST_PATH_READ = 256
 
 /** A JSON copy of `v`, or undefined when it has none or is too big. */
 function plain(v: unknown): unknown {
@@ -196,7 +198,8 @@ export function createRecord(host: RecordHost): Recorder {
 
     /** A ring's answer from the point pick: the thing on top at each sample, counted. */
     const sampled = (path: number[][], shape: RecordShape): RecordPathHit[] | null => {
-        const samples = samplesOf(path, shape)
+        // Only where the window shows: a stroke run past its edge is shared out over the part inside it.
+        const samples = samplesOf(path, shape).filter(([x, y]) => x >= 0 && x <= 1 && y >= 0 && y <= 1)
         if (samples.length === 0) return null
         const tops = new Map<string, { hit: RecordHit; n: number }>()
         for (const [x, y] of samples) {
@@ -209,12 +212,11 @@ export function createRecord(host: RecordHost): Recorder {
         const out: RecordPathHit[] = []
         for (const { hit, n } of tops.values()) {
             const share = n / samples.length
-            if (share < LEAST_SHARE) continue
             // Whole when its box on screen is known and every corner of it is inside the ring.
             const b = hit.screen
             const whole = shape === "ring" && Array.isArray(b) && b.length === 4
                 && [[b[0], b[1]], [b[0] + b[2], b[1]], [b[0], b[1] + b[3]], [b[0] + b[2], b[1] + b[3]]].every(([x, y]) => insideRing(path, x, y))
-            out.push({ ...hit, share: Math.round(share * 100) / 100, inside: whole ? "whole" : "part" })
+            out.push({ ...hit, share, inside: whole ? "whole" : "part" })
         }
         return out.length > 0 ? out : null
     }
@@ -283,11 +285,13 @@ export function createRecord(host: RecordHost): Recorder {
             }
             if (!Array.isArray(hits)) return null
             const out: RecordPathHit[] = []
-            for (const hit of hits) {
+            for (const hit of hits.slice(0, MOST_PATH_READ)) {
                 const copy = plain(hit) as RecordPathHit | undefined
                 if (!copy || typeof copy !== "object" || typeof copy.id !== "string" || typeof copy.kind !== "string") continue
                 if (typeof copy.share !== "number" || !Number.isFinite(copy.share)) continue
-                copy.share = Math.min(1, Math.max(0, copy.share))
+                // One format whoever answered: 0 to 1 to two places, and nothing under 2% (the App Link's 9.3).
+                copy.share = Math.round(Math.min(1, Math.max(0, copy.share)) * 100) / 100
+                if (copy.share < LEAST_SHARE) continue
                 if (copy.inside !== "whole") copy.inside = "part"
                 out.push(copy)
             }
