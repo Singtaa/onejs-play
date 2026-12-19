@@ -10,10 +10,11 @@ async function capture(game) {
         const canvas = document.createElement("canvas")
         canvas.width = 160
         canvas.height = 90
-        const ctx = canvas.getContext("2d")
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })
         ctx.drawImage(img, 0, 0, 160, 90)
-        return JSON.stringify([0, 80].map((x, side) => Array.from(ctx.getImageData(x, 0, 80, 90).data)
-            .filter((_, i) => i % 4 === side * 2)))
+        // The camera faces negative Z. Fire is on the right, ice on the left.
+        const channel = (x, c) => Array.from(ctx.getImageData(x, 0, 80, 90).data).filter((_, i) => i % 4 === c)
+        return JSON.stringify([channel(80, 0), channel(0, 2)])
     })()`))
 }
 
