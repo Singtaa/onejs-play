@@ -186,7 +186,11 @@ export function assetUrl(name: string): string {
 
     if (base !== null) {
         const known = files[clean]
-        if (known !== undefined) return store !== null ? `${store}/${known[0]}${extensionOf(clean)}` : `${base}/${known[0]}/${clean}`
+        if (known !== undefined) {
+            const extension = extensionOf(clean)
+            // Packs are served behind the cart's own asset grant.
+            return store !== null && extension !== ".ojbundle" ? `${store}/${known[0]}${extension}` : `${base}/${known[0]}/${clean}`
+        }
     }
     if (base !== null) return usedCarts !== "" && clean.startsWith("@") ? `${base}/${usedCarts}/${clean}` : `${base}/${clean}`
 

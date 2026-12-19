@@ -8,10 +8,12 @@
  * from the hex a cart writes, the same convention as fx and the painter.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
-import { createScene as createSceneRaw, forgetModel, loadModel, watchModel, SCENE_DEFAULTS, type Model, type SceneOptions } from "../models"
+import { createScene as createSceneRaw, forgetModel, loadModel, loadModelPack, watchModel, SCENE_DEFAULTS, type Model, type SceneOptions } from "../models"
 import { createRuntime } from "../runtime"
 import { setInputBackend } from "onejs-unity/input"
 import { Color } from "../color"
+import { setAssetBase, setAssetMap } from "../asset"
+import { sha256Hex } from "../light/sha256"
 import { fakeCS, missingMember } from "./fake-cs"
 
 // A colour mask's picture, which loadTexture would ask Unity for.
@@ -37,11 +39,15 @@ function recorder(): any {
     return new Proxy({}, {
         get(_t, name: string) {
             if (name === "ActorCount") return 0
+            if (name === "ModelPackVersion" && !missing.has(name)) return 1
             if (missing.has(name)) return missingMember("OneJS.Models.ModelBridge", name)
             if (readsUndefined.has(name)) return undefined
             return (...args: unknown[]) => {
                 calls.push([name, ...args])
                 if (name === "Load") return Promise.resolve(7)
+                if (name === "LoadModelPack") return Promise.resolve("11,12,13,14")
+                if (name === "LoadModelPackAssets") return Promise.resolve("11,12,13,14;15")
+                if (name === "ModelPackTextures") return [PICTURE]
                 if (name === "Clips") return "idle"
                 if (name === "Joints") return "hips\nhead"
                 if (name === "Parts") return "body\nskirt"
@@ -98,6 +104,86 @@ describe("a host without ModelBridge", () => {
         })
         await expect((async () => loadModel("other.glb"))()).rejects.toThrow("3D models need glTFast")
     })
+})
+
+describe("packed models", () => {
+    const bytes = Uint8Array.of(1, 2, 3, 4)
+    const digest = sha256Hex(bytes)
+    const ids = ["m-Br", "m-Rd", "f-Br", "f-Rd"] as const
+
+    let scene: ReturnType<typeof createScene>["scene"]
+
+    beforeEach(() => {
+        scene = createScene().scene
+        setAssetBase("https://cart.example/assets")
+    })
+
+    afterEach(() => {
+        vi.unstubAllGlobals()
+        setAssetBase(null)
+    })
+
+    it("opens one verified private asset and shares the models with concurrent callers", async () => {
+        setAssetMap({ "models.ojbundle": [digest, bytes.byteLength] }, { store: "https://store.example" })
+        const fetch = vi.fn(async () => ({ ok: true, arrayBuffer: async () => bytes.buffer }))
+        vi.stubGlobal("fetch", fetch)
+        const [models, duplicate] = await Promise.all([
+            loadModelPack("models.ojbundle", { sha256: digest, ids }),
+            loadModelPack("models.ojbundle", { sha256: digest, ids: [...ids].reverse() }),
+        ])
+        expect(duplicate).toBe(models)
+        expect(models["f-Br"]).toMatchObject({ id: 11, clips: ["idle"], joints: ["hips", "head"] })
+        expect(models["m-Rd"].id).toBe(14)
+        expect(fetch).toHaveBeenCalledTimes(1)
+        expect(fetch).toHaveBeenCalledWith(`https://cart.example/assets/${digest}/models.ojbundle`)
+        expect(of("LoadModelPack")).toEqual([["LoadModelPack", bytes, "f-Br\nf-Rd\nm-Br\nm-Rd"]])
+    })
+
+    it("lets the host apply colours to a packed model", async () => {
+        vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => bytes.buffer })))
+        const models = await loadModelPack("models.ojbundle", { sha256: digest, ids })
+        const actor = scene.spawn(models["f-Br"])
+        actor.colors = ["#ff0000"]
+        expect(last("SetColors")).toEqual(["SetColors", actor.id, Float32Array.of(1, 0, 0)])
+    })
+
+    it("returns requested pack textures in their own namespace", async () => {
+        vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => bytes.buffer })))
+        const models = await loadModelPack("models.ojbundle", { sha256: digest, ids, textureIds: ["f-Br"] })
+        expect(models["f-Br"].id).toBe(11)
+        expect(models.textures["f-Br"]).toBe(PICTURE)
+        expect(last("LoadModelPackAssets").slice(2)).toEqual(["f-Br\nf-Rd\nm-Br\nm-Rd", "f-Br"])
+        await expect(loadModelPack("models.ojbundle", { sha256: digest, ids, textureIds: ["other"] })).rejects.toThrow(/same.*IDs/)
+    })
+
+    it("does not import a digest mismatch and allows a retry", async () => {
+        const fetch = vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }))
+        vi.stubGlobal("fetch", fetch)
+        await expect(loadModelPack("models.ojbundle", { sha256: digest, ids })).rejects.toThrow("SHA-256")
+        expect(of("LoadModelPack")).toEqual([])
+        fetch.mockResolvedValueOnce({ ok: true, arrayBuffer: async () => bytes.buffer })
+        await expect(loadModelPack("models.ojbundle", { sha256: digest, ids })).resolves.toHaveProperty("m-Rd")
+    })
+
+    it("reports an old runtime before fetching a pack", async () => {
+        missing.add("ModelPackVersion")
+        const fetch = vi.fn()
+        vi.stubGlobal("fetch", fetch)
+        await expect(loadModelPack("models.ojbundle", { sha256: digest, ids })).rejects.toThrow("needs a newer OneJS runtime")
+        expect(fetch).not.toHaveBeenCalled()
+    })
+})
+
+it("sends a named actor texture and its removal to the host", () => {
+    const { scene } = createScene()
+    const actor = scene.spawn(MODEL)
+    actor.setTexture(PICTURE as never, { material: "Head" })
+    actor.setTexture(null, { material: "Head" })
+    expect(of("SetMaterialTexture")).toEqual([
+        ["SetMaterialTexture", actor.id, PICTURE, "Head"],
+        ["SetMaterialTexture", actor.id, null, "Head"],
+    ])
+    expect(actor.texture).toBeNull()
 })
 
 describe("a scene with no options", () => {

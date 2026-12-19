@@ -38,6 +38,7 @@ export const ASSET_TYPES = {
     ".woff": "font/woff",
     ".woff2": "font/woff2",
     ".glb": "model/gltf-binary",
+    ".ojbundle": "application/octet-stream",
 }
 
 /** The images the site will store: narrower than the ones it can name. PlaySite UPLOADABLE_IMAGE. */
