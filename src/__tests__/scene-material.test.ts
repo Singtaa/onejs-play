@@ -25,6 +25,7 @@ function recorder(): any {
                 calls.push([name, ...args])
                 if (name === "CreateMesh" || name === "Spawn") return ++next
                 if (name === "SetMesh") return ""
+                if (["SetMeshUnlit", "SetMeshAdditive", "SetMeshPremultiplied", "SetMeshFlow"].includes(name)) return answer
                 if (name === "SetMeshSurface" || name === "SetMeshColor" || name === "SetMeshDepthFade" || name === "SetMeshNormalMap" || name === "SetWaterline" || name === "SetMeshTexture" || name === "SetMeshFlipbook" || name === "SetMeshFlipbookFrame") return answer
                 if (name === "Height") return 1
                 return undefined
@@ -274,6 +275,55 @@ describe("scene.mesh normalMap", () => {
     it("needs a OneJS that has it", () => {
         missing = new Set(["SetMeshNormalMap"])
         expect(() => scene().mesh({ ...SQUARE, uvs: UVS, normalMap: { picture: waves } })).toThrow("scene.mesh normalMap needs a newer OneJS")
+        expect(of("CreateMesh")).toHaveLength(0)
+    })
+})
+
+describe("scene.mesh texture flow", () => {
+    const texture = { width: 8, height: 8 } as any
+    const picture = { width: 4, height: 4 } as any
+    const mesh = { ...SQUARE, uvs: UVS, unlit: true, blend: "add" as const, texture }
+
+    it("sets both layers once, then shares the scene clock and its pause", () => {
+        const host = createRuntime({ root: {}, version: "0.0.0" })
+        try {
+            const s = scene()
+            const fixed = s.mesh({ ...mesh, tiling: 2, offset: [0.1, -0.2] })
+            host.beginFrame(0.25)
+            expect(of("SetWindClock")).toHaveLength(0)
+            const moving = s.mesh({ ...mesh, blend: "premultiplied", detail: { picture, tiling: [2, 3], flow: [0, -1] } })
+            host.beginFrame(0.25)
+            const base = s.mesh({ ...mesh, blend: "premultipliedTexture", flow: [1, 0] })
+            s.paused = true
+            host.beginFrame(0.25)
+            expect(of("SetWindClock").map(c => c[1])).toEqual([0.25, 0.25])
+            expect(of("SetMeshFlow").filter(c => c[1] !== -1)).toEqual([
+                ["SetMeshFlow", fixed.id, 0.1, -0.2, 0, 0, null, 1, 1, 0, 0],
+                ["SetMeshFlow", moving.id, 0, 0, 0, 0, picture, 2, 3, 0, -1],
+                ["SetMeshFlow", base.id, 0, 0, 1, 0, null, 1, 1, 0, 0],
+            ])
+        } finally {
+            host.dispose()
+        }
+    })
+
+    it("rejects unsupported looks and invalid inputs before making the mesh", () => {
+        const detail = { picture }
+        const s = scene()
+        expect(() => s.mesh({ ...mesh, detail, unlit: false })).toThrow("unlit")
+        expect(() => s.mesh({ ...mesh, blend: "alpha", flow: [0, 1] })).toThrow("unlit")
+        expect(() => s.mesh({ ...mesh, texture: { frames: [texture, picture], seconds: 1 }, detail })).toThrow("single texture")
+        expect(() => s.mesh({ ...mesh, texture: undefined, detail })).toThrow("single texture")
+        expect(() => s.mesh({ ...mesh, detail: { picture: null as any } })).toThrow("detail picture")
+        expect(() => s.mesh({ ...mesh, offset: [0, Infinity] })).toThrow("offset")
+        expect(() => s.mesh({ ...mesh, detail: { picture, flow: [NaN, 0] } })).toThrow("detail flow")
+        expect(() => s.mesh({ ...mesh, detail: { picture, tiling: 0 } })).toThrow("detail tiling")
+        expect(of("CreateMesh")).toHaveLength(0)
+    })
+
+    it("names the missing feature on an older host", () => {
+        lacking("SetMeshFlow")
+        expect(() => scene().mesh({ ...mesh, flow: [0, 1] })).toThrow("needs a newer OneJS")
         expect(of("CreateMesh")).toHaveLength(0)
     })
 })

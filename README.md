@@ -512,6 +512,14 @@ Three things that are not obvious from the code:
   `actor.shine` is `SetActorShine(id, strength)`, which the bridge keeps in
   the alpha of the actor's tint, so a shining actor still batches. Each is
   refused before anything is made on a host without the call.
+- **Scrolling pictures.** An unlit mesh with an additive or premultiplied
+  blend can use `texture: mask, tiling: 2, offset: [0.1, 0], flow: [0, 0.2],
+  detail: { picture: noise, tiling: 3, flow: [0.1, 0] }`. Each picture uses
+  `(uv + flow * seconds) * tiling`, with the offset added to the base alone.
+  URP multiplies their RGBA values before tint and blending. `SetMeshFlow`
+  runs once after the blend. The scene clock drives both layers and stops
+  on pause. A flipbook uses the same second sampler so takes neither option.
+  Try `cli/review/mesh-flow` on a local host with this feature.
 - **A texture's `frames` are a flipbook.** `SetMeshFlipbook(id, count,
   seconds, tileU, tileV)` then `SetMeshFlipbookFrame(id, i, picture)` for
   each, before the vertices; the bridge swaps the frames on the scene's clock

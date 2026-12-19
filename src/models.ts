@@ -169,6 +169,20 @@ export interface MeshModelOptions extends MeshData {
     texture?: Texture | MeshFrames
     /** How often the texture repeats across a uv of 0 to 1. 1 by default. */
     tiling?: Tiling
+    /**
+     * Adds [u, v] to the texture coordinates after tiling. Like flow and
+     * detail, for a single texture on an unlit additive or premultiplied
+     * mesh in URP. Defaults to [0, 0].
+     */
+    offset?: [number, number]
+    /** UVs per second added before tiling, on the scene clock. Defaults to [0, 0]. */
+    flow?: [number, number]
+    /**
+     * Multiplies the texture by a second picture, including alpha, before
+     * tint and blending. Uses the original uvs with its own tiling and flow.
+     * Give both pictures premultiplied for "premultipliedTexture".
+     */
+    detail?: { picture: Texture, tiling?: Tiling, flow?: [number, number] }
     /** Up to four pictures painted by weights a vertex, in place of `texture`. Needs `uvs`. */
     splat?: MeshSplat
     /**
@@ -1360,6 +1374,14 @@ function picture(texture: unknown, what: string): void {
     if (texture === null || typeof texture !== "object") throw new Error(`[oj] ${what} is a ${texture === null ? "null" : typeof texture}; give a picture from loadTexture`)
 }
 
+function uvPair(pair: [number, number] | undefined, what: string): [number, number] {
+    if (pair === undefined) return [0, 0]
+    if (!Array.isArray(pair) || pair.length !== 2 || !Number.isFinite(pair[0]) || !Number.isFinite(pair[1])) {
+        throw new Error(`[oj] scene.mesh ${what} needs two finite numbers [u, v]`)
+    }
+    return pair
+}
+
 function tilingOf(tiling: Tiling | undefined, what: string): [number, number] {
     const t = tiling ?? 1
     const pair: [number, number] = typeof t === "number" ? [t, t] : Array.isArray(t) && t.length === 2 ? [t[0], t[1]] : [NaN, NaN]
@@ -2210,6 +2232,22 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         const premultiplied = o.blend === "premultiplied" || o.blend === "premultipliedTexture"
         // Added or premultiplied: drawn after the opaques, whatever its alpha, with no depth or shadow.
         const blended = additive || premultiplied
+        let flow: [number, number, number, number, Texture | null, number, number, number, number] | null = null
+        let flowing = false
+        if (o.offset !== undefined || o.flow !== undefined || o.detail !== undefined) {
+            const what = "[oj] scene.mesh offset, flow or detail"
+            if (!unlit || !blended || !look.texture) throw new Error(`${what} needs a single texture on an unlit additive or premultiplied mesh`)
+            if (o.detail !== undefined) picture(o.detail?.picture, "scene.mesh detail picture")
+            const offset = uvPair(o.offset, "offset")
+            const base = uvPair(o.flow, "flow")
+            const tiling = tilingOf(o.detail?.tiling, "scene.mesh detail tiling")
+            const detail = uvPair(o.detail?.flow, "detail flow")
+            flow = [...offset, ...base, o.detail?.picture ?? null, ...tiling, ...detail]
+            flowing = base.some(v => v !== 0) || detail.some(v => v !== 0)
+            if (!bridgeHas(b, "SetMeshFlow", () => b.SetMeshFlow(NO_MODEL, 0, 0, 0, 0, null, 1, 1, 0, 0))) {
+                throw new Error(`${what} needs a newer OneJS`)
+            }
+        }
         if (blended) {
             const why = additive
                 ? "[oj] scene.mesh: blend \"add\" adds the mesh's colour to what is behind it, and"
@@ -2339,6 +2377,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
                 // Before the fades, which take an added or premultiplied mesh whatever its alpha.
                 [additive, () => b.SetMeshAdditive(id), "blend"],
                 [premultiplied, () => b.SetMeshPremultiplied(id, o.blend === "premultipliedTexture"), "blend"],
+                [flow !== null, () => b.SetMeshFlow(id, ...flow!), "flow"],
                 [sways, () => swayLayers ? b.SetMeshSwayLayers(id) : b.SetMeshSway(id), "sway"],
                 [surfaceGiven, () => b.SetMeshSurface(id, roughness, metallic), o.roughness !== undefined ? "roughness" : "metallic"],
                 [fade !== null, () => b.SetMeshDepthFade(id, ...fade!), o.soften !== undefined ? "soften" : "deepColor"],
@@ -2461,7 +2500,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         if (draw.depthOnly === true || blended) unbaked.add(model)
         // The wind's clock is the scene's: a flowing normal map slides by it as a sway moves by it.
         // A flipbook plays by it too.
-        if (sways || (normalMap !== null && (normalMap[4] !== 0 || normalMap[5] !== 0)) || look.flipbook !== null) swaying = true
+        if (flowing || sways || (normalMap !== null && (normalMap[4] !== 0 || normalMap[5] !== 0)) || look.flipbook !== null) swaying = true
         return model
     }
 
