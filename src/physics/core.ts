@@ -114,6 +114,7 @@ export interface CharacterOptionsOf<V, A> {
     stepHeight?: number
     slope?: number
     snap?: number
+    gravityScale?: number
     layer?: Layer
     ignores?: readonly Layer[]
     actor?: A | null
@@ -444,7 +445,7 @@ export class WorldCore<V extends readonly number[], R, A> {
         return body
     }
 
-    character(o: CharacterOptionsOf<V, A>): CharacterCore<V, R, A> {
+    character(o: CharacterOptionsOf<V, A> = {}): CharacterCore<V, R, A> {
         this.live()
         const c = new CharacterCore(this, o)
         this.byCollider.set(c.colliderHandle, c)
@@ -1372,7 +1373,8 @@ function makeController<V extends readonly number[], R, A>(world: WorldCore<V, R
     // of a walking move, so a character that climbs nothing does not pay it.
     if (step > 0) c.enableAutostep(step / d.unit, radius / 2 / d.unit, false)
     else c.disableAutostep()
-    c.enableSnapToGround(snap / d.unit)
+    if (snap > 0) c.enableSnapToGround(snap / d.unit)
+    else c.disableSnapToGround()
     const angle = (slope * Math.PI) / 180
     c.setMaxSlopeClimbAngle(angle)
     c.setMinSlopeSlideAngle(angle)
@@ -1382,6 +1384,12 @@ function makeController<V extends readonly number[], R, A>(world: WorldCore<V, R
 /** A capsule standing along the world's up axis, `height` end to end, in world units. */
 function capsuleDesc(r: any, d: Dim<any, any, any>, radius: number, height: number): any {
     return r.ColliderDesc.capsule(capsuleHalf(radius, height) / d.unit, radius / d.unit)
+}
+
+/** A character's gravity scale, refused unless it is a finite number. */
+function gravityScaleOf(scale: number): number {
+    if (typeof scale !== "number" || !Number.isFinite(scale)) throw new Error(`[oj] gravityScale is a number, 1 for the world's gravity and 0 to float, not ${scale}`)
+    return scale
 }
 
 /** Rapier's capsule is a segment and a radius; ours is end to end. */
@@ -1401,6 +1409,8 @@ export class CharacterCore<V extends readonly number[], R, A> {
     tag: unknown
     /** Its speed along up, metres a second, which gravity builds while it is off the ground and a jump sets. */
     private fall = 0
+    /** How much of the world's gravity pulls it: 1 falls as everything does, 0 floats. */
+    private scale: number
     /** What `walk` asked for, in metres a second, held. */
     private wish: EVec
     /** How it moved over the last step, in metres a second. */
@@ -1420,6 +1430,7 @@ export class CharacterCore<V extends readonly number[], R, A> {
     constructor(readonly world: WorldCore<V, R, A>, o: CharacterOptionsOf<V, A>) {
         const d = world.dim, r = world.r, c = world.defaults.character
         this.o = o
+        this.scale = gravityScaleOf(o.gravityScale ?? 1)
         this.wish = zero(d)
         this.moved = zero(d)
         this.shove = zero(d)
@@ -1475,11 +1486,31 @@ export class CharacterCore<V extends readonly number[], R, A> {
         return this.world.engineSweep(this.footShape, foot, add(foot, scale(this.d.up, -GROUND_REACH)), { skip: [this] })?.handle ?? -1
     }
 
-    /** The controller holds the world's sets, so a restored world needs a new one. */
+    /**
+     * The controller holds the world's sets, so a restored world needs a new
+     * one. Floating, there is no ground to keep to or climb: no snap, no steps.
+     */
     rebuildController(): void {
         this.controller?.free()
-        const c = this.world.defaults.character
-        this.controller = makeController(this.world, this.radius, this.o.stepHeight ?? c.stepHeight, this.o.snap ?? c.snap, this.o.slope ?? c.slope)
+        const c = this.world.defaults.character, floating = this.scale === 0
+        this.controller = makeController(this.world, this.radius, floating ? 0 : this.o.stepHeight ?? c.stepHeight, floating ? 0 : this.o.snap ?? c.snap, this.o.slope ?? c.slope)
+    }
+
+    get gravityScale(): number { return this.scale }
+    set gravityScale(scale: number) {
+        if (this.gone) throw new Error("[oj] this character was destroyed")
+        this.setScale(gravityScaleOf(scale))
+    }
+
+    private setScale(scale: number): void {
+        const floating = this.scale === 0
+        this.scale = scale
+        if (floating !== (scale === 0)) this.rebuildController()
+    }
+
+    /** The world's gravity along up, as much of it as pulls this character. */
+    private gravity(): number {
+        return dot(this.d.a(this.world.raw.gravity), this.d.up) * this.scale
     }
 
     get alive(): boolean { return !this.gone }
@@ -1514,7 +1545,7 @@ export class CharacterCore<V extends readonly number[], R, A> {
 
     jump(height: number): void {
         if (this.gone) throw new Error("[oj] this character was destroyed")
-        const g = Math.abs(dot(this.d.a(this.world.raw.gravity), this.d.up))
+        const g = Math.abs(this.gravity())
         this.fall = Math.sqrt(2 * g * Math.max(0, height / this.d.unit))
     }
 
@@ -1522,7 +1553,7 @@ export class CharacterCore<V extends readonly number[], R, A> {
     addVelocity(v: V): void {
         if (this.gone) throw new Error("[oj] this character was destroyed")
         const d = this.d, e = toE(d, v)
-        const g = dot(d.a(this.world.raw.gravity), d.up)
+        const g = this.gravity()
         // With no gravity there is no ground, so the whole of it is a shove.
         const up = g === 0 ? 0 : dot(e, d.up)
         this.fall += up
@@ -1549,7 +1580,10 @@ export class CharacterCore<V extends readonly number[], R, A> {
     stepWalk(dt: number): void {
         const d = this.d
         const rb = this.world.raw.getRigidBody(this.bodyHandle)
-        const g = dot(d.a(this.world.raw.gravity), d.up)
+        const g = this.gravity()
+        // With no gravity on it, up and down are its walk's alone: a fall it
+        // had when its scale went to 0 stops there.
+        if (g === 0) this.fall = 0
         // Standing, it does not push down into the floor: snap-to-ground keeps
         // it there, and a downward wish into a floor it rests on made Rapier's
         // controller drop a frame's movement now and then (Gunyard's fighters
@@ -1611,9 +1645,9 @@ export class CharacterCore<V extends readonly number[], R, A> {
         if (dot(this.shove, this.shove) < 1e-6) this.shove = zero(d)
     }
 
-    /** What oj holds that the engine's snapshot does not: the held walk, the speed along up, standing, and the shove. */
+    /** What oj holds that the engine's snapshot does not: the held walk, the speed along up, standing, the shove, and its gravity scale. */
     saveState(): number[] {
-        return [...this.wish, this.fall, this.isGrounded ? 1 : 0, ...this.shove]
+        return [...this.wish, this.fall, this.isGrounded ? 1 : 0, ...this.shove, this.scale]
     }
 
     loadState(s: number[] | undefined): void {
@@ -1622,7 +1656,8 @@ export class CharacterCore<V extends readonly number[], R, A> {
         this.wish = s.slice(0, n)
         this.fall = s[n]!
         this.isGrounded = s[n + 1] === 1
-        this.shove = s.length === 2 * n + 2 ? s.slice(n + 2) : zero(this.d)
+        this.shove = s.length >= 2 * n + 2 ? s.slice(n + 2, 2 * n + 2) : zero(this.d)
+        if (s.length === 2 * n + 3) this.setScale(s[2 * n + 2]!)
         this.touching.clear()
     }
 
@@ -1634,7 +1669,7 @@ export class CharacterCore<V extends readonly number[], R, A> {
         const d = this.d
         const now = new Set<number>()
         const n = this.controller.numComputedCollisions()
-        const g = dot(d.a(this.world.raw.gravity), d.up)
+        const g = this.gravity()
         const asked = add(g === 0 ? this.wish : sub(this.wish, scale(d.up, dot(this.wish, d.up))), scale(d.up, this.fall))
         for (let i = 0; i < n; i++) {
             const hit = this.controller.computedCollision(i)

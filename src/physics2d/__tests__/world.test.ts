@@ -395,3 +395,18 @@ describe("what the second cold read found, in 2D", () => {
         side.dispose()
     })
 })
+
+describe("a 2D character's own gravity", () => {
+    it("at gravityScale 0 floats and walks up the screen while another character falls", async () => {
+        const w = await createWorld2D()
+        const swimmer = w.character({ at: [0, 0], gravityScale: 0 })
+        const walker = w.character({ at: [300, 0] })
+        run(w, 30)
+        expect(swimmer.position[1]).toBeCloseTo(0, 3)
+        expect(walker.position[1]).toBeGreaterThan(100)
+        swimmer.walk([0, -120])
+        run(w, 60)
+        expect(swimmer.position[1]).toBeCloseTo(-120, 0)
+        w.dispose()
+    })
+})

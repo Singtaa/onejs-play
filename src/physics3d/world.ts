@@ -150,6 +150,13 @@ export interface CharacterOptions {
     slope?: number
     /** How far down it keeps to the ground going over a crest or down a step. 0.3 by default. */
     snap?: number
+    /**
+     * How much of the world's gravity pulls it: 1 by default. 0 floats, for a
+     * swimmer or a flyer among characters that still fall: no fall, and its
+     * walk moves it every way, up and down too, with no snap to the ground
+     * and no steps. 0.5 falls and jumps as if gravity were half.
+     */
+    gravityScale?: number
     layer?: Layer
     /** Layers it walks through: `ignores: ["player"]` passes other players. */
     ignores?: readonly Layer[]
@@ -224,6 +231,8 @@ export interface Character {
     readonly radius: number
     readonly height: number
     readonly layer: Layer
+    /** How much of the world's gravity pulls it, changed whenever: `me.gravityScale = 0` as it starts to swim, `1` as it climbs out. See `gravityScale` in its options. */
+    gravityScale: number
     actor: Actor | null
     tag: unknown
     readonly alive: boolean

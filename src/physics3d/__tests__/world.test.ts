@@ -902,3 +902,103 @@ describe("what the second cold read found", () => {
         w.dispose()
     })
 })
+
+describe("a character's own gravity", () => {
+    it("at gravityScale 0 floats where it is and walks every way, while a body beside it and another character still fall", async () => {
+        const w = await floored()
+        const swimmer = w.character({ at: [0, 3, 0], gravityScale: 0 })
+        const walker = w.character({ at: [-3, 3, 0] })
+        const crate = w.box({ at: [3, 3, 0], dynamic: true })
+        run(w, 60)
+        expect(swimmer.gravityScale).toBe(0)
+        expect(swimmer.position[1]).toBeCloseTo(3, 3)
+        expect(walker.position[1]).toBeCloseTo(0, 1)
+        expect(crate.position[1]).toBeCloseTo(0.5, 1)
+        swimmer.walk([1, 1, 0])
+        run(w, 60)
+        expect(near(swimmer.position, [1, 4, 0], 0.02)).toBe(true)
+        swimmer.walk([0, -2, 0])
+        run(w, 30)
+        expect(swimmer.position[1]).toBeCloseTo(3, 1)
+        w.dispose()
+    })
+
+    it("switched to 0, does not keep to the ground or climb: it swims level over a step down, and a ledge stops it", async () => {
+        const w = await createWorld()
+        w.box({ at: [-5, -0.5, 0], size: [10, 1, 10] })
+        w.box({ at: [5, -0.7, 0], size: [10, 1, 10] })
+        // Standing on the upper floor, it would snap 0.2 m down the step at x = 0.
+        const swimmer = w.character({ at: [-1, 0, 0] })
+        const walker = w.character({ at: [-1, 0, 3] })
+        run(w, 2)
+        swimmer.gravityScale = 0
+        swimmer.walk([2, 0, 0])
+        walker.walk([2, 0, 0])
+        run(w, 60)
+        expect(swimmer.position[0]).toBeCloseTo(1, 1)
+        expect(swimmer.position[1]).toBeCloseTo(0, 2)
+        expect(walker.position[1]).toBeCloseTo(-0.2, 1)
+        // A 0.3 m lip that a walker climbs.
+        w.box({ at: [2.5, -0.05, 0], size: [1, 0.3, 10] })
+        const climber = w.character({ at: [1, -0.2, -3] })
+        run(w, 2)
+        climber.walk([2, 0, 0])
+        run(w, 60)
+        expect(climber.position[1]).toBeGreaterThan(0)
+        swimmer.walk([0, 0, 0])
+        swimmer.teleport([1, -0.2, 0])
+        swimmer.walk([2, 0, 0])
+        run(w, 60)
+        expect(swimmer.position[0]).toBeLessThan(2)
+        expect(swimmer.position[1]).toBeCloseTo(-0.2, 2)
+        w.dispose()
+    })
+
+    it("scales the world's gravity: at 0.5 it falls half as far in the same time", async () => {
+        const w = await createWorld()
+        const light = w.character({ at: [0, 10, 0], gravityScale: 0.5 })
+        const heavy = w.character({ at: [5, 10, 0] })
+        run(w, 30)
+        // Half a second: 1/2 g t^2 is 1.226 m at 9.81, 0.613 m at half of it.
+        expect(10 - heavy.position[1]).toBeCloseTo(1.226, 2)
+        expect(10 - light.position[1]).toBeCloseTo(0.613, 2)
+        w.dispose()
+    })
+
+    it("set to 0 mid-fall stops where it is, and set back to 1 falls again from rest", async () => {
+        const w = await createWorld()
+        const me = w.character({ at: [0, 10, 0] })
+        run(w, 30)
+        const at = me.position[1]
+        me.gravityScale = 0
+        run(w, 30)
+        expect(me.position[1]).toBeCloseTo(at, 3)
+        me.gravityScale = 1
+        run(w, 30)
+        expect(at - me.position[1]).toBeCloseTo(1.226, 2)
+        w.dispose()
+    })
+
+    it("comes back with a rewind", async () => {
+        const w = await floored()
+        const me = w.character({ at: [0, 3, 0], gravityScale: 0 })
+        run(w, 2)
+        const snap = w.snapshot()
+        me.gravityScale = 1
+        run(w, 60)
+        expect(me.position[1]).toBeCloseTo(0, 1)
+        w.restore(snap)
+        expect(me.gravityScale).toBe(0)
+        run(w, 60)
+        expect(me.position[1]).toBeCloseTo(3, 3)
+        w.dispose()
+    })
+
+    it("refuses a scale that is not a number", async () => {
+        const w = await createWorld()
+        expect(() => w.character({ gravityScale: Number.NaN })).toThrow(/gravityScale/)
+        const me = w.character()
+        expect(() => { me.gravityScale = Infinity }).toThrow(/gravityScale/)
+        w.dispose()
+    })
+})
