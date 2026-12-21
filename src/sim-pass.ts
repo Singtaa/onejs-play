@@ -26,7 +26,10 @@ export interface SimPassOptions {
      * - `@binding(3)` `struct Target { size: vec2f, yDown: f32, far: f32 }`,
      *   written by oj each frame for `vs` and `fs`: the picture's size in
      *   pixels, 1 when its first row is the top of the screen, and the
-     *   camera's far distance.
+     *   camera's far distance. WebGPU puts clip y = +1 on the first row, so
+     *   `vs` flips it where yDown is 0, as it is for the scene's picture:
+     *   `if (view.yDown < 0.5) { clip.y = -clip.y; }`. Name the variable
+     *   anything but `target`, a reserved word in WGSL.
      */
     wgsl: string
     /** How many particles the pool holds, each `stride` bytes. The pool is at most 32 MiB. */
