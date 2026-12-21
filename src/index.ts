@@ -103,6 +103,7 @@ export type { TiledNav, TiledNavOptions, KeptTiles, NavReach, NavBox, NavMark, N
 
 // 3D models behind the cart's UI.
 export { loadModel, setLoadBudget, useModel, useScene, createScene, SCENE_DEFAULTS } from "./models"
+export type { SimPass, SimPassOptions } from "./sim-pass"
 export type {
     Model, Actor, ActorLight, Scene, SceneOptions, SpawnOptions, PointLight, PointLightOptions, Vec3,
     Rotation, DissolveOptions, CameraOptions, SunOptions, AmbientOptions, AmbientOcclusion, FogOptions, SkyOptions, Reflections,
