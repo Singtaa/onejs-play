@@ -7,9 +7,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
  */
 let fetches = 0
 let fail = false
+let asked: unknown
 vi.mock("onejs-unity/assets", () => ({
-    loadImageAsync: async (url: string) => {
+    loadImageAsync: async (url: string, options?: unknown) => {
         fetches++
+        asked = options
         if (fail) throw new Error(`no ${url}`)
         return { url, n: fetches }
     },
@@ -26,6 +28,11 @@ describe("loadTexture", () => {
         expect(a).toBe(b)
         expect(await loadTexture("glow.png")).toBe(a)
         expect(fetches).toBe(1)
+    })
+
+    it("asks for a texture that keeps no pixels in memory, since nothing in oj reads them there", async () => {
+        await loadTexture("glow.png")
+        expect(asked).toEqual({ readable: false })
     })
 
     it("asks again after a failure, so a file added later loads", async () => {

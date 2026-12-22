@@ -342,7 +342,9 @@ two loaders that disagreed about it would be a bug with no visible cause.
 
 `loadTexture`, `useTexture`, `useSound` and `audio.load` all take the bare
 name. oj's `audio` (`audio.ts`) is onejs-unity's with `load` resolving a name
-through `assetUrl`; a URL passes through untouched. `useSound` unloads its
+through `assetUrl`; a URL passes through untouched. `loadTexture` asks for a
+texture with no copy of its pixels in memory, so C# cannot read one back
+(`GetPixels`); `tex.image(texture)` reads it on the GPU. `useSound` unloads its
 sound with the component, a sound that arrives after the unmount included.
 
 **Two things had to be fixed in the runtime before any of this worked**, and
@@ -492,6 +494,12 @@ Three things that are not obvious from the code:
   wrong as text, which `scene.mesh` and `set` throw as an `[oj]` error. A typed
   array crosses as it is, so a `set` each frame copies nothing in JS. One that
   became a collider refuses `set`, since a collider is made once.
+  A mesh's first vertices go through `SetMeshOnce`, after which OneJS holds
+  them on the GPU alone, and `models.ts` keeps the one copy: in a browser JS
+  arrays are outside the 2 GB heap that Unity's copies fill. The first `set`
+  after sends whatever the cart left out from that copy, a bake sends the
+  whole mesh again before it reads triangles (`SceneReads.readable`), and
+  either way OneJS keeps its own from then on.
   `scene.mesh(data, { depthOnly: true })` asks `SetDepthOnly` before the
   first vertices, and throws where the host cannot (an older OneJS, or HDRP),
   since a depth-only fan drawn in colour would be seen.

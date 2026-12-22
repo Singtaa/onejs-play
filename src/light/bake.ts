@@ -110,10 +110,14 @@ export function decodeLightMesh(text: string): Triangles | null {
 export class ChartCache {
     private readonly byModel = new Map<number, Promise<Charted | null>>()
 
+    /** `readable` is called with each model before its triangles are read. */
+    constructor(private readonly readable: (model: Model) => void = () => {}) {}
+
     get(bridge: any, model: Model): Promise<Charted | null> {
         let found = this.byModel.get(model.id)
         if (found === undefined) {
             found = (async () => {
+                this.readable(model)
                 const triangles = decodeLightMesh(String(bridge.LightMesh(model.id)))
                 if (triangles === null) return null
                 const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity]

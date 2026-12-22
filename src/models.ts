@@ -1161,6 +1161,39 @@ const modelNames = new WeakMap<Model, string>()
 // What a scene.mesh model is made of now, as bytes: what a light record hashes for it.
 const meshBytes = new WeakMap<Model, () => Uint8Array>()
 
+/** Gives OneJS a scene.mesh model's triangles again where it holds none, before a bake reads them. */
+const bakeReads = new WeakMap<Model, () => void>()
+
+/** The arrays one write of a scene.mesh model takes, null for each left out. */
+interface MeshStreams {
+    positions: Float32Array
+    indices: Uint32Array | Uint16Array | null
+    normals: Float32Array | null
+    colors: Float32Array | null
+    uvs: Float32Array | null
+    weights: Float32Array | null
+    sway: Float32Array | null
+}
+
+/** The streams with the cart's own arrays copied, and the ones converted from its lists as they are. */
+function ownStreams(s: MeshStreams, d: MeshUpdate, weights: unknown, sway: unknown): MeshStreams {
+    const own = <T extends Float32Array | Uint32Array | Uint16Array>(typed: T | null, given: unknown): T | null => typed !== null && typed === given ? typed.slice() as T : typed
+    return {
+        positions: own(s.positions, d.positions)!, indices: own(s.indices, d.indices), normals: own(s.normals, d.normals),
+        colors: own(s.colors, d.colors), uvs: own(s.uvs, d.uvs), weights: own(s.weights, weights), sway: own(s.sway, sway),
+    }
+}
+
+/** A set's streams with what it left out from the mesh's first: its indices, and the rest while it has as many vertices. */
+function refilled(s: MeshStreams, first: MeshStreams): MeshStreams {
+    const same = s.positions.length === first.positions.length
+    const or = (given: Float32Array | null, kept: Float32Array | null) => given ?? (same ? kept : null)
+    return {
+        positions: s.positions, indices: s.indices ?? first.indices, normals: or(s.normals, first.normals),
+        colors: or(s.colors, first.colors), uvs: or(s.uvs, first.uvs), weights: or(s.weights, first.weights), sway: or(s.sway, first.sway),
+    }
+}
+
 /** The stage's backdrop colour, or transparent while a 3D scene is live behind the panel. */
 export function useBackdrop(color: string): string {
     // An external store rather than state plus an effect: a scene is created in its own
@@ -2403,6 +2436,17 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         // The streams a model is made with are its streams for good.
         const normals = o.normals !== undefined, colors = o.colors !== undefined, uvs = o.uvs !== undefined
         let latest: { positions: Float32Array, indices: Uint32Array | Uint16Array, colors: Float32Array | null, weights: Float32Array | null } | null = null
+        // Its first vertices, while OneJS holds no copy of them (SetMeshOnce): most meshes are never
+        // set again, and in a browser OneJS's copies are in the 2 GB the whole game has, which these
+        // are not. A later set fills what it leaves out from here, once; from then OneJS keeps its own.
+        // Copies of the cart's arrays, which it may write over before that set.
+        let first: MeshStreams | null = null
+        const once = bridgeHas(b, "SetMeshOnce", () => b.SetMeshOnce(NO_MODEL, null, null, null, null, null, null, null))
+        // Six arguments to a mesh without a splat or sway, as every OneJS before them takes.
+        const send = (s: MeshStreams) => {
+            const streams = [id, s.positions, s.indices, s.normals, s.colors, s.uvs]
+            return String(sways ? b.SetMesh(...streams, s.weights, s.sway) : look.splat === null ? b.SetMesh(...streams) : b.SetMesh(...streams, s.weights))
+        }
         const write = (d: MeshUpdate, weights: Numbers | undefined, sway: Numbers | SwayLayers | undefined, what: string) => {
             const positions = floats(d.positions, "positions", 3)
             if (positions === null) throw new Error(`[oj] ${what}: positions are required`)
@@ -2413,10 +2457,18 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
             if (sway !== undefined && !sways) throw new Error(`[oj] ${what}: sway moves a mesh made with it, and this one was made without`)
             if (sway !== undefined && isSwayLayers(sway) !== swayLayers) throw new Error(`[oj] ${what}: this mesh was made with sway ${swayLayers ? "in layers" : "as one number a vertex"}, and takes it that way`)
             const swayed = !sways || sway === undefined ? null : swayLayers ? layered(sway as SwayLayers, positions.length / 3, what) : floats(sway as Numbers, "sway", 1)
-            const streams = [id, positions, indices, floats(d.normals, "normals", 3), vertexColors, floats(d.uvs, "uvs", 2)]
-            // Six arguments to a mesh without a splat or sway, as every OneJS before them takes.
-            const problem = String(sways ? b.SetMesh(...streams, splatWeights, swayed) : look.splat === null ? b.SetMesh(...streams) : b.SetMesh(...streams, splatWeights))
+            const streams: MeshStreams = { positions, indices, normals: floats(d.normals, "normals", 3), colors: vertexColors, uvs: floats(d.uvs, "uvs", 2), weights: splatWeights, sway: swayed }
+            if (once && latest === null) {
+                const problem = String(b.SetMeshOnce(id, positions, indices, streams.normals, vertexColors, streams.uvs, splatWeights, swayed))
+                if (problem !== "") throw new Error(`[oj] ${what}: ${problem}`)
+                first = ownStreams(streams, d, weights, sway)
+                latest = { positions: first.positions, indices: first.indices!, colors: first.colors, weights: first.weights }
+                return
+            }
+            // A stream left out stays, unless the number of vertices changed, which OneJS then says.
+            const problem = send(first === null ? streams : refilled(streams, first))
             if (problem !== "") throw new Error(`[oj] ${what}: ${problem}`)
+            first = null
             latest = { positions, indices: indices ?? latest!.indices, colors: vertexColors ?? latest?.colors ?? null, weights: splatWeights ?? latest?.weights ?? null }
         }
         const id: number = b.CreateMesh(normals, colors, uvs, ...color)
@@ -2560,6 +2612,12 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         })
         generationOf.set(model, generation)
         arrayModels.set(model, made)
+        bakeReads.set(model, () => {
+            if (first === null) return
+            const problem = send(first)
+            if (problem !== "") throw new Error(`[oj] scene.bake: a mesh could not be read back: ${problem}`)
+            first = null
+        })
         meshBytes.set(model, () => {
             // Its colour, then its streams, each after its length: what its light depends on. A
             // textured or painted mesh adds what it was painted with, since the bake bounces it.
@@ -2796,6 +2854,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         bridge: b,
         items: bakeItems,
         identify,
+        readable: (model) => bakeReads.get(model)?.(),
         lights: () => ({
             sun: sunNow === null ? null : { direction: sunNow.direction, color: rgb(sunNow.color), intensity: sunNow.intensity },
             ambient: { sky: scaled(ambientNow.sky), ground: scaled(ambientNow.ground) },

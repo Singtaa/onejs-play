@@ -235,7 +235,8 @@ export function loadTexture(name: string): Promise<Texture> {
     const url = assetUrl(name)
     let loading = textures.get(url)
     if (loading === undefined) {
-        loading = loadImageAsync(url) as Promise<Texture>
+        // On the GPU alone: nothing in oj reads a texture's own pixels (tex.image reads them there).
+        loading = loadImageAsync(url, { readable: false }) as Promise<Texture>
         textures.set(url, loading)
         const clean = cleanName(name)
         loading.then((t) => { if (t !== null && typeof t === "object") textureNames.set(t, clean) }, () => {})

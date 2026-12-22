@@ -27,6 +27,8 @@ export interface SceneReads {
     items(): BakeItem[]
     /** A model's name in the cart and its bytes' hash, for the record. */
     identify(model: Model): Promise<{ name: string, sha: string }>
+    /** Has the bridge hold a mesh model's triangles, for LightMesh to read: one it holds no copy of is given them again. */
+    readable(model: Model): void
     /** The sun and the ambient now, as the record keeps them. */
     lights(): Omit<LightInputs, "actors" | "options">
     /** Calls back every frame with its real interval in ms (null for the first) until the function returned is called. */
@@ -75,7 +77,7 @@ export function lightNameProblem(name: string): string | null {
 
 export function sceneBaker(scene: SceneReads): SceneBaker {
     const b = scene.bridge
-    const charts = new ChartCache()
+    const charts = new ChartCache(scene.readable)
     let baking: { stop: (end?: BakeEnd) => void } | null = null
     // Each name this scene baked, offered to the host's bakeAgain until the scene goes.
     const offered = new Map<string, () => void>()

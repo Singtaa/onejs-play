@@ -70,17 +70,21 @@ const BAKER = ["Baking", "BeginBake", "StepBake", "BakePhase", "BakePage", "Bake
 
 /** Members this host lacks, read as a released OneJS reads them: a path proxy whose call throws. */
 let lacks: Set<string>
+/** Whether this host has SetMeshOnce, and so holds no triangles for LightMesh to read. */
+let keepsNoCopy: boolean
 
 function recorder(): any {
     let next = 40
     return new Proxy({}, {
         get(_t, name: string) {
+            // A OneJS from before SetMeshOnce, but for the test that asks for one with it.
+            if (name === "SetMeshOnce" && !keepsNoCopy) return missingMember("OneJS.Models.ModelBridge", name)
             if (lacks.has(name)) return missingMember("OneJS.Models.ModelBridge", name)
             if (name === "Baking") return false
             return (...args: unknown[]) => {
                 calls.push([name, ...args])
                 if (name === "CreateMesh" || name === "Spawn" || name === "Scatter") return ++next
-                if (name === "SetMesh" || name === "SetLightUnwrap" || name === "SetMeshTexture" || name === "SetMeshUnlit" || name === "SetMeshAdditive" || name === "SetMeshPremultiplied") return ""
+                if (name === "SetMesh" || name === "SetMeshOnce" || name === "SetLightUnwrap" || name === "SetMeshTexture" || name === "SetMeshUnlit" || name === "SetMeshAdditive" || name === "SetMeshPremultiplied") return ""
                 if (name === "SetDepthOnly") return true
                 if (name === "Height") return 1
                 if (name === "LightMesh") return refused.has(args[0] as number) ? "" : squareMesh()
@@ -115,6 +119,7 @@ let dispose: () => void
 beforeEach(() => {
     calls = []
     lacks = new Set()
+    keepsNoCopy = false
     refused = new Set()
     beginAnswer = ""
     steps = [1]
@@ -166,6 +171,20 @@ async function started() {
 const frame = () => runtime.beginFrame(1 / 60)
 
 describe("scene.bake", () => {
+    it("gives a mesh OneJS kept no copy of again, whole and once, before its triangles are read", async () => {
+        keepsNoCopy = true
+        const s = scene()
+        const ground = s.mesh({ ...SQUARE, colors: new Float32Array(12).fill(0.5) })
+        s.spawn(ground, { static: true })
+        s.bake()
+        await started()
+        s.bake()
+        await vi.waitFor(() => { if (of("BeginBake").length < 2) throw new Error("not yet") })
+        const steps = calls.filter(([name, id]) => ["SetMeshOnce", "SetMesh", "LightMesh"].includes(name) && id === ground.id)
+        expect(steps.map(([name]) => name)).toEqual(["SetMeshOnce", "SetMesh", "LightMesh"])
+        expect(steps[1]!.slice(2)).toEqual(steps[0]!.slice(2, 7))
+    })
+
     it("bakes the actors spawned static and every scattered copy, each in a rectangle of the atlas", async () => {
         const s = scene()
         const ground = s.mesh(SQUARE)

@@ -31,6 +31,8 @@ function recorder(): any {
     let next = 40
     return new Proxy({}, {
         get(_t, name: string) {
+            // A OneJS from before SetMeshOnce; scene-mesh-once.test.ts has the one that has it.
+            if (name === "SetMeshOnce") return missingMember("OneJS.Models.ModelBridge", name)
             return (...args: unknown[]) => {
                 calls.push([name, ...args])
                 if (name === "Scatter") return scatterAnswer ?? ++next
