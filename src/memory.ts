@@ -32,6 +32,9 @@ export interface MemoryCounts {
     readonly gameObjects: MemoryKind
     /** Compute buffers made and not disposed. */
     readonly buffers: MemoryKind
+    /** The clips loaded, by name. The engine has no size for one, so their bytes are 0. */
+    readonly animationClips: MemoryKind
+    readonly audioClips: MemoryKind
     /** The runtime's objects the game still holds, by type, and how many of them are already destroyed. */
     readonly handles: { readonly count: number; readonly destroyed: number; readonly largest: readonly MemoryEntry[] }
     /** The engine's and the C# heaps in bytes: used, taken from the system, and taken but free. */
