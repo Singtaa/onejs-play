@@ -57,6 +57,10 @@ export type { Stage } from "./stage"
 export { mount, useStage, useLateFrame } from "./mount"
 export { useFrame } from "onejs-react"
 
+// What is alive and what it costs, for finding what a game never let go of.
+export { memoryCounts } from "./memory"
+export type { MemoryCounts, MemoryKind, MemoryEntry } from "./memory"
+
 // transforms
 
 export { Transform2D, TransformedPath } from "./transform"
