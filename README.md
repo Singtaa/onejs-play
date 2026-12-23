@@ -32,7 +32,7 @@ The OJPlay editor can restore compatible React gameplay state during live edits.
 | `camera.ts` | `useOrbit` and `useFollowCamera`: a drag read off `input` inside a bound View at `degreesPerPixel` (0.3), written to the scene's camera in the late phase, once a change. The follow camera's `turnWith` turns it as its target turns, `behind: "moving"` settles it only while the target walks, and both hooks' `yaw`, `pitch` and `distance` are writable. From 1.6 the follow camera has WoW's feel by default: a drag dead zone, an eased wheel notch, `clearance` swept the whole way back from what it looks at (a slope it is easing in from may be grazed for a moment, never passed through), a `ground` height function for streamed worlds, the ground on its own timing and a zoom debt (the file's header has the numbers) |
 | `stage.ts` | The stage (the window, in logical pixels) and Unity screen space into it |
 | `asset.ts` | `assetUrl`, `assetInfo`, `setAssetMap`, `loadTexture`, `useTexture`, `loadFont`, `useFont`, `useFlipbook`, `loadSheet`: a game's own files |
-| `preload.ts` | `preload`: a game's files loaded ahead of first use, with progress in bytes; `unload`: the pictures, models and fonts it no longer needs, freed |
+| `preload.ts` | `preload`: a game's files loaded ahead of first use, with progress in bytes; `unload`: the pictures, models, model packs and fonts it no longer needs, freed |
 | `audio.ts` | onejs-unity's `audio`, with `load` taking a bare file name, and `useSound` |
 | `scores.ts` | `scores` and `useLeaderboard` |
 | `store.ts` | `store`: what a cart made once, kept across loads (strings and bytes); per cart and per runtime version, this build's keys by default and `store.acrossBuilds` for keys that name their content; least recently used dropped past its cap; never throws, a failing storage reads as empty, so a cart must always be able to make again what it stored |
@@ -327,6 +327,21 @@ OneJS's `ModelBridge.Unload`, which refuses while a copy of it is still in the
 world (said once, as a warning). A host without `Unload` keeps the model until
 its scene goes, as before. Sounds free themselves with their component.
 
+A model pack goes whole or stays whole, through `ModelBridge.UnloadModelPack`:
+it stays while a body or a scatter of any of its models is in the scene,
+another model plays its clips, or another body wears one of its pictures. A
+pack still loading is waited for, and stays if the game asks for it again
+meanwhile. A freed model given to `scene.spawn`, `scene.scatter` or `clips`
+throws, naming it. `unload` resolves to true when nothing it was given is held
+any more, and to false when something stays, which the console names with the
+reason. A folder finds private packs among the loaded ones, since the build's
+file map does not list them.
+
+```ts
+for (const wolf of wolves) wolf.destroy()
+const freed = await unload(["wolves.ojbundle"])
+```
+
 **Where the files go.** An asset's name is its path from the cart's root:
 `pop.wav` beside `index.tsx`, or `sfx/pop.wav` in a folder of your own. Never in
 a folder called `assets/`: `assetUrl` strips a leading `assets/` (the habit a
@@ -426,7 +441,7 @@ Declare the SHA-256 of the exact pack file and the IDs of its
 `models-v1/<id>` prefab addresses. The loader verifies the bytes before
 asking Unity to open the pack and returns all requested models together.
 Pass each returned model to `scene.spawn` as usual. A pack stays loaded for
-the life of its scene. Give each ModelLit material its own linear
+the life of its scene, or until `unload` frees it (see "Letting go"). Give each ModelLit material its own linear
 `_PaintMask` to use the actor's four `colors` channels on that material.
 
 Set `actor.texture` to replace all base maps, or call

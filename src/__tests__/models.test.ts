@@ -8,7 +8,7 @@
  * from the hex a cart writes, the same convention as fx and the painter.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
-import { createScene as createSceneRaw, forgetModel, loadModel, loadModelPack, watchModel, SCENE_DEFAULTS, type Model, type SceneOptions } from "../models"
+import { createScene as createSceneRaw, forgetModel, forgetModelPack, loadedPackNames, loadModel, loadModelPack, watchModel, SCENE_DEFAULTS, type Model, type SceneOptions } from "../models"
 import { createRuntime } from "../runtime"
 import { setInputBackend } from "onejs-unity/input"
 import { Color } from "../color"
@@ -25,6 +25,8 @@ type Call = [string, ...unknown[]]
 let calls: Call[]
 let savedCS: unknown
 let nextId: number
+// What the host says still uses a pack, "" for nothing.
+let packUse = ""
 // Methods this recorder stands in for an older OneJS without, as a real host lacks them: the name
 // reads as a path proxy and calling it throws QuickJS's "Method not found" (fake-cs.ts).
 let missing: Set<string>
@@ -48,6 +50,7 @@ function recorder(): any {
                 if (name === "LoadModelPack") return Promise.resolve("11,12,13,14")
                 if (name === "LoadModelPackAssets") return Promise.resolve("11,12,13,14;15")
                 if (name === "ModelPackTextures") return [PICTURE]
+                if (name === "UnloadModelPack") return packUse
                 if (name === "Clips") return "idle"
                 if (name === "Joints") return "hips\nhead"
                 if (name === "Parts") return "body\nskirt"
@@ -171,6 +174,97 @@ describe("packed models", () => {
         vi.stubGlobal("fetch", fetch)
         await expect(loadModelPack("models.ojbundle", { sha256: digest, ids })).rejects.toThrow("needs a newer OneJS runtime")
         expect(fetch).not.toHaveBeenCalled()
+    })
+
+    describe("unloaded", () => {
+        const load = () => loadModelPack("models.ojbundle", { sha256: digest, ids })
+        let warn: ReturnType<typeof vi.spyOn>
+
+        beforeEach(() => {
+            packUse = ""
+            warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+            vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, arrayBuffer: async () => bytes.buffer })))
+        })
+        afterEach(() => {
+            packUse = ""
+            warn.mockRestore()
+        })
+
+        it("frees all of it in one call, and the next ask loads it afresh", async () => {
+            const models = await load()
+            expect(await forgetModelPack("models.ojbundle")).toBe(true)
+            expect(of("UnloadModelPack")).toEqual([["UnloadModelPack", models["f-Br"].id]])
+            expect(loadedPackNames()).toEqual([])
+            expect(await load()).not.toBe(models)
+            expect(of("LoadModelPack")).toHaveLength(2)
+            expect(warn).not.toHaveBeenCalled()
+        })
+
+        it("frees a pack of pictures alone by its texture directory", async () => {
+            const inner = (globalThis as any).CS.OneJS.Models.ModelBridge
+            ;(globalThis as any).CS.OneJS.Models.ModelBridge = new Proxy({}, {
+                get: (_t, name: string) => name === "LoadModelPackAssets" ? async () => ";15" : inner[name],
+            })
+            await loadModelPack("models.ojbundle", { sha256: digest, ids: [], textureIds: ["f-Br"] })
+            expect(await forgetModelPack("models.ojbundle")).toBe(true)
+            expect(of("UnloadModelPack")).toEqual([["UnloadModelPack", 15]])
+        })
+
+        it("stays whole while the scene uses it, and says what does", async () => {
+            const models = await load()
+            packUse = "2 bodies of it are in the scene"
+            expect(await forgetModelPack("models.ojbundle")).toBe(false)
+            expect(warn.mock.calls).toEqual([["[oj] models.ojbundle stays loaded: 2 bodies of it are in the scene."]])
+            expect(await load()).toBe(models)
+            expect(() => scene.spawn(models["m-Br"])).not.toThrow()
+        })
+
+        it("answers true for one never loaded", async () => {
+            expect(await forgetModelPack("models.ojbundle")).toBe(true)
+            expect(of("UnloadModelPack")).toEqual([])
+        })
+
+        it("waits for a load on its way, then frees it", async () => {
+            const loading = load()
+            expect(await forgetModelPack("models.ojbundle")).toBe(true)
+            expect(of("LoadModelPack")).toHaveLength(1)
+            expect(of("UnloadModelPack")).toHaveLength(1)
+            await loading
+        })
+
+        it("keeps one the game asked for again while it waited", async () => {
+            const loading = load()
+            const unloading = forgetModelPack("models.ojbundle")
+            const again = load()
+            expect(await unloading).toBe(false)
+            expect(of("UnloadModelPack")).toEqual([])
+            expect(warn.mock.calls).toEqual([["[oj] models.ojbundle stays loaded: it was asked for again."]])
+            expect(await again).toBe(await loading)
+        })
+
+        it("answers true when the load it waited for failed", async () => {
+            vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404 })))
+            const loading = load()
+            const unloading = forgetModelPack("models.ojbundle")
+            await expect(loading).rejects.toThrow("404")
+            expect(await unloading).toBe(true)
+        })
+
+        it("says a freed model was unloaded, wherever it is given", async () => {
+            const models = await load()
+            await forgetModelPack("models.ojbundle")
+            expect(() => scene.spawn(models["f-Br"])).toThrow("scene.spawn: models.ojbundle#f-Br was unloaded")
+            expect(() => scene.scatter(models["f-Br"], [{ x: 0, z: 0 }])).toThrow("scene.scatter: models.ojbundle#f-Br was unloaded")
+            await expect(loadModel("tom.glb", { clips: models["f-Br"] })).rejects.toThrow("clips: models.ojbundle#f-Br was unloaded")
+            expect(of("Spawn")).toEqual([])
+        })
+
+        it("keeps it until the scene goes on a host that cannot free a pack", async () => {
+            missing.add("UnloadModelPack")
+            await load()
+            expect(await forgetModelPack("models.ojbundle")).toBe(false)
+            expect(warn.mock.calls[0]?.[0]).toContain("frees a pack only with its scene")
+        })
     })
 })
 
@@ -774,7 +868,7 @@ describe("forgetting a model", () => {
     it("frees one nothing shows, and the next ask loads it again", async () => {
         unloadAnswers(true)
         const ship = await loadModel("ship-a.glb")
-        await forgetModel("ship-a.glb")
+        expect(await forgetModel("ship-a.glb")).toBe(true)
         expect(of("Unload")).toEqual([["Unload", ship.id]])
         await loadModel("ship-a.glb")
         expect(of("Load")).toHaveLength(2)
@@ -784,7 +878,7 @@ describe("forgetting a model", () => {
         unloadAnswers(false)
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
         await loadModel("ship-b.glb")
-        await forgetModel("ship-b.glb")
+        expect(await forgetModel("ship-b.glb")).toBe(false)
         expect(warn.mock.calls[0]?.[0]).toBe("[oj] ship-b.glb is still in the scene, or another model plays its clips, so it stays loaded. Unload it after its last copy and those models are gone.")
         await loadModel("ship-b.glb")
         expect(of("Load")).toHaveLength(1)
@@ -794,7 +888,7 @@ describe("forgetting a model", () => {
     it("keeps it until the scene goes on a host that cannot free one model", async () => {
         unloadAnswers(null)
         await loadModel("ship-c.glb")
-        await forgetModel("ship-c.glb")
+        expect(await forgetModel("ship-c.glb")).toBe(false)
         await loadModel("ship-c.glb")
         expect(of("Load")).toHaveLength(1)
     })

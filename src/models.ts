@@ -1153,7 +1153,21 @@ function setLive(next: typeof live) {
  */
 let generation = 0
 const loads = new Map<string, Promise<Model>>()
-const packLoads = new Map<string, { directory: string, textures: string | undefined, assets: Promise<object> }>()
+interface PackLoad {
+    /** Every name the game asked for it by. */
+    names: Set<string>
+    directory: string
+    textures: string | undefined
+    assets: Promise<object>
+    /** How often it was asked for, so an unload that waited knows it was wanted again. */
+    asks: number
+    /** Set once loaded: frees all of it and answers "", or frees nothing and answers what uses it. */
+    free: (() => string) | null
+}
+/** By the pack's SHA-256. */
+const packLoads = new Map<string, PackLoad>()
+/** Models unload freed, by the name they were loaded by. Their handles name nothing now. */
+const freedModels = new WeakMap<Model, string>()
 const packedModelIdentity = new WeakMap<Model, { name: string, sha: string }>()
 const generationOf = new WeakMap<Model, number>()
 // The name each file model was loaded by, as the cart gave it: what a light record calls it.
@@ -1566,6 +1580,12 @@ export function setLoadBudget(ms: number): void {
     b.LoadBudget = ms
 }
 
+/** Says so when `model` was freed by unload, before its handle reaches a bridge that has forgotten it. */
+function checkNotFreed(model: Model, what: string): void {
+    const name = freedModels.get(model)
+    if (name !== undefined) throw new Error(`[oj] ${what}: ${name} was unloaded. Load it again, and use the model that load gives.`)
+}
+
 /** Models loaded with a colour mask, which `colors` needs. */
 const masked = new WeakSet<Model>()
 
@@ -1603,8 +1623,9 @@ function validPackIds(ids: readonly string[]): boolean {
 
 /**
  * Loads a Unity model pack as one unit. Models spawn like file models. When
- * textureIds is given, the loose pictures are under textures, by ID, and live
- * for the scene. Nothing is exposed until the digest and every asset are ready.
+ * textureIds is given, the loose pictures are under textures, by ID. Nothing is
+ * exposed until the digest and every asset are ready. It all lives until the
+ * scene goes, or until `unload([name])` once nothing in the scene uses it.
  */
 export function loadModelPack<const Id extends string, const TextureId extends string>(
     name: string, options: ModelPackOptions<Id, TextureId> & { readonly textureIds: readonly TextureId[] },
@@ -1642,6 +1663,8 @@ export async function loadModelPack(name: string, options: ModelPackOptions<stri
         if (known.directory !== directory || known.textures !== textures) {
             throw new Error(`${what}: declare the same model and texture IDs each time this pack is loaded`)
         }
+        known.names.add(name)
+        known.asks++
         return known.assets
     }
     const born = generation
@@ -1662,6 +1685,11 @@ export async function loadModelPack(name: string, options: ModelPackOptions<stri
                 packedModelIdentity.set(model, { name: `${name}#${id}`, sha })
                 return [id, model]
             }))
+            entry.free = () => {
+                const use = bridgeCall(b, "UnloadModelPack", () => String(b.UnloadModelPack(idsOnHost[0] ?? lease)), () => "this host's OneJS frees a pack only with its scene")
+                if (use === "") for (const [id, model] of Object.entries(models)) freedModels.set(model, `${name}#${id}`)
+                return use
+            }
             if (textureIds === undefined) return Object.freeze(models)
             const pictures: ArrayLike<Texture> = lease ? b.ModelPackTextures(lease) : []
             const directory = Object.freeze(Object.fromEntries(textureIds.map((id, i) => [id, pictures[i]!])))
@@ -1672,10 +1700,37 @@ export async function loadModelPack(name: string, options: ModelPackOptions<stri
             throw e
         }
     })()
-    const entry = { directory, textures, assets }
+    const entry: PackLoad = { names: new Set([name]), directory, textures, assets, asks: 1, free: null }
     packLoads.set(sha, entry)
     assets.catch(() => { if (packLoads.get(sha) === entry) packLoads.delete(sha) })
     return assets
+}
+
+/** The names of the packs loaded or loading now, for unload to open a folder against. */
+export function loadedPackNames(): string[] {
+    return [...packLoads.values()].flatMap((entry) => [...entry.names])
+}
+
+/**
+ * Frees the pack loaded as `name`, its models and its pictures together, so
+ * the next loadModelPack loads it afresh. All of it or nothing: a pack with a
+ * use left in the scene stays whole, and says what the use is. One still
+ * loading is waited for, and stays when it was asked for again meanwhile.
+ * True when nothing by that name is held any more.
+ */
+export async function forgetModelPack(name: string): Promise<boolean> {
+    const named = [...packLoads].filter(([, entry]) => entry.names.has(name))
+    const gone = await Promise.all(named.map(async ([sha, entry]) => {
+        const asks = entry.asks
+        await entry.assets.catch(() => null)
+        // Its load failed, its scene went, or another unload freed it.
+        if (packLoads.get(sha) !== entry) return !loadedPackNames().includes(name)
+        const use = entry.asks !== asks ? "it was asked for again" : entry.free!()
+        if (use === "") return packLoads.delete(sha)
+        console.warn(`[oj] ${name} stays loaded: ${use}.`)
+        return false
+    }))
+    return gone.every((g) => g)
 }
 
 /**
@@ -1724,6 +1779,13 @@ export function loadModel(name: string, options: { colorMask?: string, clips?: M
         if (giver !== undefined && generationOf.get(giver) !== generation) {
             return Promise.reject(new Error(`[oj] loadModel("${name}") clips: that model was loaded for a scene that is gone. Load it again first.`))
         }
+        if (giver !== undefined) {
+            try {
+                checkNotFreed(giver, `loadModel("${name}") clips`)
+            } catch (e) {
+                return Promise.reject(e)
+            }
+        }
         loading = (async () => {
             // Together, so a mask costs a load no round trip of its own.
             const [id, picture] = await Promise.all([b.Load(url) as Promise<number>, colorMask === undefined ? null : loadTexture(colorMask)])
@@ -1767,24 +1829,29 @@ export function loadModel(name: string, options: { colorMask?: string, clips?: M
  * the next ask loads it again. One with a copy still in the world is kept,
  * since the copies share it, and says so: remove its last actor first. A
  * host whose bridge cannot free one model keeps it until the scene goes, as
- * every model did before.
+ * every model did before. True when it is not held any more.
  */
-export async function forgetModel(name: string, options: { colorMask?: string, clips?: Model, shine?: Shine } = {}): Promise<void> {
+export async function forgetModel(name: string, options: { colorMask?: string, clips?: Model, shine?: Shine } = {}): Promise<boolean> {
     const key = loadKey(name, options)
     const loading = loads.get(key)
-    if (loading === undefined) return
+    if (loading === undefined) return true
     const model = await loading.catch(() => null)
-    if (loads.get(key) !== loading) return
+    if (loads.get(key) !== loading) return !loads.has(key)
     if (model === null || generationOf.get(model) !== generation) {
         // Failed, or its scene already went and took it along.
         loads.delete(key)
-        return
+        return true
     }
     const b = bridge()
     // A OneJS from before Unload keeps every model it loaded.
     const unloaded = bridgeCall(b, "Unload", () => b.Unload(model.id) === true, () => null)
-    if (unloaded === true) loads.delete(key)
-    else if (unloaded === false) console.warn(`[oj] ${name} is still in the scene, or another model plays its clips, so it stays loaded. Unload it after its last copy and those models are gone.`)
+    if (unloaded === true) {
+        loads.delete(key)
+        freedModels.set(model, name)
+        return true
+    }
+    if (unloaded === false) console.warn(`[oj] ${name} is still in the scene, or another model plays its clips, so it stays loaded. Unload it after its last copy and those models are gone.`)
+    return false
 }
 
 /**
@@ -2102,6 +2169,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         if (generationOf.get(model) !== generation) {
             throw new Error("[oj] this model was loaded for a scene that is gone. Load it again with useModel once the scene is live, or keep useModel in the component that lives as long as the scene.")
         }
+        checkNotFreed(model, "scene.spawn")
         let position = vec3(o.position ?? [0, 0, 0])
         let rotation: Readonly<Rotation> = Object.freeze({ yaw: o.rotation?.yaw ?? o.yaw ?? 0, pitch: o.rotation?.pitch ?? 0, roll: o.rotation?.roll ?? 0 })
         let scale = o.scale ?? 1
@@ -2646,6 +2714,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         if (generationOf.get(model) !== generation) {
             throw new Error("[oj] scene.scatter: this model was made for a scene that is gone. Load it again once the scene is live.")
         }
+        checkNotFreed(model, "scene.scatter")
         if (typeof b.Scatter !== "function") {
             throw new Error("[oj] scene.scatter needs a newer OneJS: this host's ModelBridge has no Scatter (it came after 3.9.18).")
         }

@@ -19,13 +19,14 @@
 
 import { loadTextAsync } from "onejs-unity/assets"
 import { assetInfo, assetNames, assetUrl, forgetAssetBytes, forgetFont, forgetTexture, keepAssetBytes, loadFont, loadTexture } from "./asset"
-import { forgetModel, loadModel } from "./models"
+import { forgetModel, forgetModelPack, loadedPackNames, loadModel } from "./models"
 
 /** Read by scene.bake as bytes, never drawn: kept as they came rather than made a texture. */
 const LIGHT = /\.light\.png$/i
 const IMAGE = /\.(png|jpe?g|svg)$/i
 const MODEL = /\.glb$/i
 const FONT = /\.(ttf|otf)$/i
+const PACK = /\.ojbundle$/i
 
 /** Each name, with a folder ("music/") opened into the build's files under it. */
 export function preloadNames(names: readonly string[]): string[] {
@@ -57,21 +58,35 @@ export async function preload(names: readonly string[], onProgress?: (got: numbe
 
 /**
  * Lets go of files the game no longer needs, so their memory comes back:
- * pictures, models and fonts the loaders hold are freed, and the next use loads them
- * again. Takes the same names as preload, folders included:
+ * pictures, models, model packs and fonts the loaders hold are freed, and the next
+ * use loads them again. Takes the same names as preload, folders included:
  *
  *     unload(["levels/1/"])
+ *     const freed = await unload(["wolves.ojbundle"])
+ *
+ * True when nothing it was given is held any more, a name that was never loaded
+ * included; false when something stays, and the console says what and why. Each name
+ * is handled on its own, so the others still go.
  *
  * Unload what nothing shows any more: a picture still on screen goes blank,
- * and a model with a copy still in the scene stays loaded (and says so).
+ * and a model with a copy still in the scene stays loaded (and says so). A model pack
+ * goes whole or stays whole: it stays while any of its models is in the scene, another
+ * model plays its clips or another body wears one of its pictures. One still loading is
+ * waited for, and stays if the game asks for it again meanwhile. A .glb loaded with a
+ * colorMask, clips or shine is another model than its bare name, and stays.
  * Sounds free themselves when their component goes, and other files are only
  * the browser's cache, so neither needs this.
  */
-export async function unload(names: readonly string[]): Promise<void> {
-    await Promise.all(preloadNames(names).map(async (name) => {
+export async function unload(names: readonly string[]): Promise<boolean> {
+    // A private pack is not in the build's file map, so a folder finds it among the loaded ones.
+    const packs = loadedPackNames().filter((pack) => names.some((name) => name.endsWith("/") && pack.startsWith(name)))
+    const gone = await Promise.all([...new Set([...preloadNames(names), ...packs])].map(async (name) => {
+        if (PACK.test(name)) return forgetModelPack(name)
+        if (MODEL.test(name)) return forgetModel(name)
         if (LIGHT.test(name)) forgetAssetBytes(name)
         else if (IMAGE.test(name)) await forgetTexture(name)
-        else if (MODEL.test(name)) await forgetModel(name)
         else if (FONT.test(name)) await forgetFont(name)
+        return true
     }))
+    return gone.every((g) => g)
 }

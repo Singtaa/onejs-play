@@ -12,7 +12,9 @@ vi.mock("onejs-unity/assets", () => ({
 }))
 vi.mock("../models", () => ({
     loadModel: async (name: string) => { asked.push(`model ${name}`); return { id: 1 } },
-    forgetModel: async (name: string) => { asked.push(`forget model ${name}`) },
+    forgetModel: async (name: string) => { asked.push(`forget model ${name}`); return !name.includes("held") },
+    forgetModelPack: async (name: string) => { asked.push(`forget pack ${name}`); return !name.includes("held") },
+    loadedPackNames: () => ["level1/wolves.ojbundle", "bears.ojbundle"],
 }))
 
 const { setAssetBase, setAssetMap, loadTexture, startupFiles } = await import("../asset")
@@ -66,16 +68,24 @@ describe("unload", () => {
     it("frees a folder's pictures and models, and the next use loads them again", async () => {
         const sky = await loadTexture("level1/sky.png")
         asked.length = 0
-        await unload(["level1/"])
+        expect(await unload(["level1/"])).toBe(true)
         expect(destroyed).toEqual([sky])
-        expect(asked).toEqual(["forget model level1/boss.glb"])
+        expect(asked).toEqual(["forget model level1/boss.glb", "forget pack level1/wolves.ojbundle"])
+        asked.length = 0
         await loadTexture("level1/sky.png")
-        expect(asked).toEqual(["forget model level1/boss.glb", `image https://abc.onejsusercontent.com/assets/${h("a")}/level1/sky.png`])
+        expect(asked).toEqual([`image https://abc.onejsusercontent.com/assets/${h("a")}/level1/sky.png`])
     })
 
     it("does nothing for a picture that was never loaded", async () => {
-        await unload(["level1/sky.png"])
+        expect(await unload(["level1/sky.png"])).toBe(true)
         expect(destroyed).toEqual([])
+    })
+
+    it("handles each name on its own, and answers false when any stays", async () => {
+        expect(await unload(["held.ojbundle", "bears.ojbundle"])).toBe(false)
+        expect(asked).toEqual(["forget pack held.ojbundle", "forget pack bears.ojbundle"])
+        expect(await unload(["held.glb", "bears.ojbundle"])).toBe(false)
+        expect(await unload(["bears.ojbundle"])).toBe(true)
     })
 })
 
