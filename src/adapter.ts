@@ -43,11 +43,13 @@
  * dispatched before its compatibility mousedown, which is what Unity reads.
  * The move carries the buttons held before the press, as a real one would,
  * and a touch leaves the mouse's place unknown, since Unity moves its mouse
- * for a finger too, so the next mouse press is always sent.
+ * for a finger too, so the next mouse press is always sent. A move that comes
+ * after the press in the same frame is press-order.ts's.
  */
 
 import type { InputSink, PointerLockHost } from "./input"
 import { setPageHidden } from "./play"
+import { keepPressOrder } from "./press-order"
 import { setShareBrowser, type ShareData } from "./share"
 
 /**
@@ -255,6 +257,9 @@ export function createDomInputAdapter(sink: InputSink, options: DomInputOptions 
         doc.addEventListener("pointerlockerror", onLockError)
     }
     sink.setPointerLock(lockHost)
+    // A release held for Unity's frame fires a Button's onClick that much later
+    // than its pointerup, so its frame may ask the browser too.
+    const letGo = target === null ? () => {} : keepPressOrder(view, { locked: isLocked, released: () => sink.activate() })
     // The page's primary pointer, read each time until a press says, since a
     // tablet's mode can change it. A touchscreen laptop guesses the mouse.
     sink.setPointerGuess(typeof view.matchMedia === "function"
@@ -272,6 +277,7 @@ export function createDomInputAdapter(sink: InputSink, options: DomInputOptions 
     })
 
     return () => {
+        letGo()
         view.removeEventListener("keydown", onKeyDown, capture)
         view.removeEventListener("keyup", onKeyUp, capture)
         view.removeEventListener("pointermove", onPointerMove)

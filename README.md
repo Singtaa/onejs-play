@@ -66,6 +66,7 @@ The OJPlay editor can restore compatible React gameplay state during live edits.
 | `sandbox.ts` | Container-side: keeps a game bundle off the runtime's globals |
 | `input.ts` | Container-side: the input backend onejs-unity reads through, with the pointer lock's state (asked in a press's frame, else on the next press) |
 | `adapter.ts` | Container-side: browser events into that backend, the canvas's pointer lock (movement as delta while locked), and Unity's mouse moved to a press it saw no move to, since Unity presses UI Toolkit where the mouse last moved |
+| `press-order.ts` | Container-side: holds the mouse moves and the release behind a press until Unity's frame has read the press, since Unity reads the mouse once a frame and pressed where the move ended |
 | `standalone.ts` | Starting a runtime outside a container, which is what eject needs |
 | `hostinput.ts` | Outside a container: the real InputBridge with pointer reads converted to stage pixels; the lock is Unity's Cursor, through onejs-unity |
 
