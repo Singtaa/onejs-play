@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest"
+import { input as read, setInputBackend } from "onejs-unity/input"
 import { createDomInputAdapter, hasDom } from "../adapter"
 import { createContainerInput, type ContainerInput } from "../input"
 import { isPageHidden, onPageHidden, setPageHidden } from "../play"
@@ -140,6 +141,55 @@ describe("createDomInputAdapter", () => {
         const kept = { preventDefault: vi.fn() }
         left.fire("contextmenu", kept)
         expect(kept.preventDefault).not.toHaveBeenCalled()
+    })
+
+    // PrimoEden's UI, 24 Dec: a press on the mouse's back button left the page, and the game with it.
+    it("keeps the mouse's back and forward buttons from leaving the page, and no other button's default", () => {
+        const view = fakeView()
+        const detach = createDomInputAdapter(createContainerInput().sink, { view })
+        const count = view.total()
+        for (const type of ["mousedown", "mouseup", "auxclick"]) {
+            for (const button of [3, 4]) {
+                const side = { button, preventDefault: vi.fn() }
+                view.fire(type, side)
+                expect(side.preventDefault, `${type} ${button}`).toHaveBeenCalled()
+            }
+            for (const button of [0, 1, 2]) {
+                const other = { button, preventDefault: vi.fn() }
+                view.fire(type, other)
+                expect(other.preventDefault, `${type} ${button}`).not.toHaveBeenCalled()
+            }
+        }
+        expect(count).toBeGreaterThan(0)
+        detach()
+        expect(view.total()).toBe(0)
+
+        const left = fakeView()
+        createDomInputAdapter(createContainerInput().sink, { view: left, preventDefault: false })
+        const kept = { button: 3, preventDefault: vi.fn() }
+        left.fire("mouseup", kept)
+        expect(kept.preventDefault).not.toHaveBeenCalled()
+    })
+
+    it("tells a cart back from forward, which the DOM and Unity number the other way round", () => {
+        const input = createContainerInput()
+        const view = fakeView()
+        createDomInputAdapter(input.sink, { view })
+        setInputBackend(input.backend)
+        try {
+            const mouse = (button: number, buttons: number) => ({ pointerType: "mouse", pointerId: 1, clientX: 50, clientY: 50, button, buttons })
+            const says = () => [read.mouse.backButton, read.mouse.forwardButton]
+            for (const [button, buttons, held] of [[3, 8, [true, false]], [4, 16, [false, true]]] as const) {
+                view.fire("pointerdown", mouse(button, buttons))
+                input.beginFrame()
+                expect(says()).toEqual(held)
+                view.fire("pointerup", mouse(button, 0))
+                input.beginFrame()
+                expect(says()).toEqual([false, false])
+            }
+        } finally {
+            setInputBackend(null)
+        }
     })
 
     // learn Mac, 6 Nov: "both buttons walk forward" missed the second button. By the Pointer Events

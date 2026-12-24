@@ -84,6 +84,9 @@ export interface DomInputOptions {
 /** Each DOM button index's bit in a pointer event's `buttons`: left, middle, right, back, forward. */
 const BUTTON_BITS: readonly number[] = [1, 4, 2, 8, 16]
 
+/** What a browser may go back or forward on. */
+const SIDE_BUTTON_EVENTS = ["mousedown", "mouseup", "auxclick"] as const
+
 /** Said once: the browser's refusal carries no reason a cart can read. */
 let lockRefusalSaid = false
 const LOCK_REFUSED = "[oj] The browser refused to lock the pointer. It grants a lock only in a press (a click or a key), and not again straight after Escape let it go."
@@ -211,6 +214,9 @@ export function createDomInputAdapter(sink: InputSink, options: DomInputOptions 
     // Right-drag is a camera's turn, so the browser's own menu never opens over a game.
     // A cart that wants a menu of its own reads the right button as any other.
     const onContextMenu = (event: any) => { if (preventDefault) event.preventDefault() }
+    // The mouse's side buttons are a game's to use. Left alone, the browser goes back
+    // a page on the release, and the game with it.
+    const onSideButton = (event: any) => { if (preventDefault && (event.button === 3 || event.button === 4)) event.preventDefault() }
     const onWheel = (event: any) => {
         if (preventDefault) event.preventDefault()
         sink.wheel(event.deltaX, event.deltaY)
@@ -249,6 +255,8 @@ export function createDomInputAdapter(sink: InputSink, options: DomInputOptions 
     view.addEventListener("pointercancel", onPointerUp)
     view.addEventListener("wheel", onWheel, wheelOptions)
     view.addEventListener("contextmenu", onContextMenu)
+    // Captured, and before keepPressOrder: a release it holds back never gets further.
+    for (const type of SIDE_BUTTON_EVENTS) view.addEventListener(type, onSideButton, capture)
     view.addEventListener("blur", onBlur)
     view.document?.addEventListener?.("visibilitychange", onVisibility)
     if (view.document?.hidden === true) setPageHidden(true)
@@ -286,6 +294,7 @@ export function createDomInputAdapter(sink: InputSink, options: DomInputOptions 
         view.removeEventListener("pointercancel", onPointerUp)
         view.removeEventListener("wheel", onWheel, wheelOptions)
         view.removeEventListener("contextmenu", onContextMenu)
+        for (const type of SIDE_BUTTON_EVENTS) view.removeEventListener(type, onSideButton, capture)
         view.removeEventListener("blur", onBlur)
         view.document?.removeEventListener?.("visibilitychange", onVisibility)
         if (lockHost !== null) {

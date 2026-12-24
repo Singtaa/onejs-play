@@ -55,11 +55,12 @@ const MOD_META = 8
 /**
  * DOM MouseEvent.button to Unity's button bit.
  *
- * These disagree in the middle: DOM calls 1 the auxiliary (middle) button and 2
- * the secondary (right), while Unity's mask is left, right, middle. Mapping
- * straight through would silently swap middle and right click.
+ * These disagree twice: DOM calls 1 the auxiliary (middle) button and 2 the
+ * secondary (right), then 3 back and 4 forward, while Unity's mask is left,
+ * right, middle, forward, back. Mapping straight through would silently swap
+ * middle and right click, or the two side buttons.
  */
-const DOM_BUTTON_TO_BIT: readonly number[] = [0, 2, 1, 3, 4]
+const DOM_BUTTON_TO_BIT: readonly number[] = [0, 2, 1, 4, 3]
 
 const MODIFIER_KEYS: Record<string, number> = {
     LeftShift: MOD_SHIFT, RightShift: MOD_SHIFT,
