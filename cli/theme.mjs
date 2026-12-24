@@ -309,7 +309,7 @@ export async function addTheme(slug, { cwd = process.cwd(), invoice, app: wanted
         print(`  import "onejs:themes"`)
         print(`  import { ThemeProvider } from "onejs-ui"`)
         print(`  <ThemeProvider theme="${slug}">...</ThemeProvider>      around the app`)
-        print("The theme draws onejs-ui's controls. Use those in place of onejs-react's, ScrollArea in place of ScrollView, and the theme's colours in place of fixed ones.")
+        print("The theme draws onejs-ui's controls. Use those in place of onejs-react's, ScrollArea in place of ScrollView, and the theme's colors in place of fixed ones.")
         print("The JSRunner's Packs list needs nothing: that is for a package imported by hand.")
     }
     printGuide(guide, print)
