@@ -7,4 +7,4 @@ export const TILE_WORKER_FILE = "recast-tiles-0.44.0-2877062f2e3b.js"
 export const TILE_WORKER_SHA256 = "2877062f2e3b42bf4e2e02d3e08eb58d7a04ff0a7c542192583c85855925bd37"
 
 /** The sha256 of the sources bundled into it, each by its path and bytes: nav-threads.test.ts builds this again. */
-export const TILE_WORKER_SOURCES = "644d0a79ca2ed8d648d9f9ee2931377d47004a8846b369cdf16dd907b7643186"
+export const TILE_WORKER_SOURCES = "e0a5c8935908a1c79ade48e41be4f721d0044058cb20e76c266c68a34c615271"

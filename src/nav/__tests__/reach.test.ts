@@ -6,6 +6,7 @@ import { setWasmModule } from "../../wasm"
 import { RAPIER_VERSION } from "../../physics3d/rapier.version"
 import { RECAST_VERSION } from "../recast.version"
 import { createWorld, type World } from "../../physics3d/world"
+import type { Vec3 } from "../../models"
 
 const WA = (globalThis as any).WebAssembly
 const assets = path.resolve(import.meta.dirname, "../../../assets/@ojplay/wasm")
@@ -119,6 +120,41 @@ describe("nav.reach", () => {
         const r = nav.reach([-size / 2 + 3, 0, -size / 2 + 3])!
         expect(r.polygons).toBeGreaterThan(2048)
         expect(r.on([size / 2 - 3, 0, size / 2 - 3])).toBe(true)
+        w.dispose()
+    })
+
+    it("still knows its own floor once a tile has been built again 512 times", async () => {
+        // Detour stamps a polygon's id with how many times its tile was replaced (the salt, above the tile and polygon
+        // bits). From the 512th, that stamp sets the id's top bit, and wasm hands the id to JS as a negative i32 where
+        // its arrays hand back the same id unsigned: the two never compared equal, so on() said no to every point.
+        const w = await createWorld()
+        w.box({ at: [0, -0.5, 0], size: [40, 1, 40] })
+        const nav = await w.nav(AGENT)
+        const here: Vec3 = [2, 0, 2], there: Vec3 = [6, 0, 6]
+        const n = nav as any, half = [n.ends.x, n.height, n.ends.z]
+        const topBit = () => (n.scratch.poly(n.query, here, half, n.filter) >>> 31) === 1
+        let rebuilt = 0
+        while (!topBit()) {
+            expect(rebuilt).toBeLessThan(1100)
+            // A block inside the tile under `here` and `there`, then gone again: the tile is built twice a turn.
+            const block = nav.block({ at: [4, 1, 7.5], size: [0.5, 2, 0.5] })
+            nav.update(Infinity)
+            block.remove()
+            nav.update(Infinity)
+            rebuilt += 2
+        }
+        const reach = nav.reach(here)!
+        expect(reach).not.toBeNull()
+        expect(reach.on(here)).toBe(true)
+        expect(reach.on(there)).toBe(true)
+        // A path's ends are found the same way: it is the path a nav never rebuilt gives, to a goal held a little above
+        // the floor, which only the path that knows it ends on the goal's own polygon keeps.
+        const above: Vec3 = [6, 0.3, 6]
+        const fresh = await createWorld()
+        fresh.box({ at: [0, -0.5, 0], size: [40, 1, 40] })
+        expect(nav.path(here, above)).toEqual((await fresh.nav(AGENT)).path(here, above))
+        expect(nav.path(here, above).at(-1)![1]).toBeCloseTo(0.3, 5)
+        fresh.dispose()
         w.dispose()
     })
 

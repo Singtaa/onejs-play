@@ -143,8 +143,10 @@ export class NavScratch {
     /** The polygon nearest `p` within `half` either way, or 0. Its nearest point is then `point()`'s, until the next query. */
     poly(query: any, p: readonly number[], half: readonly number[], filter: any): number {
         const status = query.raw.findNearestPoly(p, half, filter.raw, this.ref, this.point, this.over)
-        // A failed search may leave the last answer where it was.
-        return this.R.statusSucceed(status) ? this.ref.value : 0
+        // A failed search may leave the last answer where it was. Unsigned, as Detour's ids are and as the arrays the
+        // queries fill (resultRefs, polyRefs) hand them back: the binding gives this one as an i32, negative once a
+        // tile has been replaced 512 times (its salt reaches the top bit), and then it never equals the same id there.
+        return this.R.statusSucceed(status) ? this.ref.value >>> 0 : 0
     }
 
     /** The point the last poly() or closest() found, copied. */
@@ -184,7 +186,8 @@ export class NavScratch {
         }
         if (!R.statusSucceed(status) || polys.size === 0) return []
         let goal: readonly number[] = b
-        const last = polys.get(polys.size - 1)
+        // Unsigned, as poly() gives `end`: the binding's get is an i32 too.
+        const last = polys.get(polys.size - 1) >>> 0
         if (last !== end) {
             const near = this.closest(query, last, b)
             if (near === null) return []

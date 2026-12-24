@@ -29,6 +29,8 @@ The OJPlay editor can restore compatible React gameplay state during live edits.
 | `frame.ts` | `useFrame`, the per-frame clock a game runs on |
 | `gesture.ts` | `useSwipe`, read off `input` once per frame |
 | `stick.tsx` | `useStick`, `usePad`, `<Stick>`, `<Pad>`: thumb controls for phones, read off `input.touches` |
+| `cart-sheets.ts` | A cart's style sheets, named apart from the container's own (onejs-ui's) and the only ones cleared after it |
+| `gamepad.ts` | The page's gamepads, asked for once a frame and answered as Unity's `InputBridge` does: no holes in the list, up is +y, Unity's stick dead zone, rumble. `input.ts` reads it |
 | `camera.ts` | `useOrbit` and `useFollowCamera`: a drag read off `input` inside a bound View at `degreesPerPixel` (0.3), written to the scene's camera in the late phase, once a change. The follow camera's `turnWith` turns it as its target turns, `behind: "moving"` settles it only while the target walks, and both hooks' `yaw`, `pitch` and `distance` are writable. From 1.6 the follow camera has WoW's feel by default: a drag dead zone, an eased wheel notch, `clearance` swept the whole way back from what it looks at (a slope it is easing in from may be grazed for a moment, never passed through), a `ground` height function for streamed worlds, the ground on its own timing and a zoom debt (the file's header has the numbers) |
 | `stage.ts` | The stage (the window, in logical pixels) and Unity screen space into it |
 | `asset.ts` | `assetUrl`, `assetInfo`, `setAssetMap`, `loadTexture`, `useTexture`, `loadFont`, `useFont`, `useFlipbook`, `loadSheet`: a game's own files |
@@ -1432,7 +1434,6 @@ neither warns once rather than staying silently up.
 
 - Have onejs-react capture `CS` at module scope, so the container can `delete`
   the globals outright instead of only shadowing them.
-- Gamepad, via a browser Gamepad API adapter pushing into `InputSink`.
 - Axis smoothing, as an option on the axis binding rather than a second method.
 - `oj.storage`. `oj.audio`, `assetUrl`, `useFrame` and the `oj` namespace object
   were on this list and are all shipped.

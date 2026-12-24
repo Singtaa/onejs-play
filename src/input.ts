@@ -43,6 +43,7 @@
  */
 
 import { keyNameFromDomCode, type InputBackend } from "onejs-unity/input"
+import { Gamepads, type GamepadSource } from "./gamepad"
 import type { PressProbe } from "./over-ui"
 
 /** Modifier bits, matching InputBridge.GetModifiers. */
@@ -171,6 +172,8 @@ export interface InputSink {
      * device ("(pointer: coarse)"), or null for "mouse".
      */
     setPointerGuess(guess: (() => "mouse" | "touch") | null): void
+    /** How to ask the page for its gamepads, once a frame (gamepad.ts), or null where it has none to ask for. */
+    setGamepads(source: GamepadSource | null): void
     /**
      * Focus was lost, so release everything held.
      *
@@ -226,6 +229,8 @@ class ContainerInputImpl implements ContainerInput, InputSink {
     /** The last press's pointer, kept across a restart: the device has not changed. */
     private _pointerType: "mouse" | "touch" | "pen" | null = null
     private _pointerGuess: (() => "mouse" | "touch") | null = null
+
+    private readonly _pads = new Gamepads()
 
     private _buttons = 0
     /** Whether the press now held began on UI; meaningful while a button is down. */
@@ -341,6 +346,10 @@ class ContainerInputImpl implements ContainerInput, InputSink {
 
     setPointerGuess(guess: (() => "mouse" | "touch") | null): void {
         this._pointerGuess = guess
+    }
+
+    setGamepads(source: GamepadSource | null): void {
+        this._pads.setSource(source)
     }
 
     /**
@@ -508,9 +517,11 @@ class ContainerInputImpl implements ContainerInput, InputSink {
         this._accumScrollX = 0
         this._accumScrollY = 0
         this._advanceTouches()
+        this._pads.poll()
     }
 
     reset(): void {
+        this._pads.stopRumbles()
         this._queue = []
         this._activationFrame = -1
         this._activationsQueued = 0
@@ -561,25 +572,23 @@ class ContainerInputImpl implements ContainerInput, InputSink {
             GetMouseButtonsPressed: () => this._buttonMask(this._buttonDownFrame),
             GetMouseButtonsReleased: () => this._buttonMask(this._buttonUpFrame),
 
-            // Not "unsupported": a game asking for gamepads or touches should
-            // hear "none connected", which is what makes input.gamepad null.
-            GetGamepadCount: () => 0,
-            IsGamepadConnected: () => false,
-            GetGamepadButtons: () => 0,
-            GetGamepadButtonsPressed: () => 0,
-            GetGamepadButtonsReleased: () => 0,
-            GetLeftStickX: () => 0,
-            GetLeftStickY: () => 0,
-            GetRightStickX: () => 0,
-            GetRightStickY: () => 0,
-            GetLeftTrigger: () => 0,
-            GetRightTrigger: () => 0,
-            // Nothing to shake, which is not an error: a pause menu calls these
-            // whether or not a pad is connected.
-            SetRumble: () => {},
-            StopRumble: () => {},
-            PauseHaptics: () => {},
-            ResumeHaptics: () => {},
+            GetGamepadCount: () => this._pads.count,
+            IsGamepadConnected: (i: number) => i >= 0 && i < this._pads.count,
+            GetGamepadButtons: (i: number) => this._pads.held(i),
+            GetGamepadButtonsPressed: (i: number) => this._pads.pressed(i),
+            GetGamepadButtonsReleased: (i: number) => this._pads.released(i),
+            GetLeftStickX: (i: number) => this._pads.stick(i, 0),
+            GetLeftStickY: (i: number) => this._pads.stick(i, 1),
+            GetRightStickX: (i: number) => this._pads.stick(i, 2),
+            GetRightStickY: (i: number) => this._pads.stick(i, 3),
+            GetLeftTrigger: (i: number) => this._pads.leftTrigger(i),
+            GetRightTrigger: (i: number) => this._pads.rightTrigger(i),
+            // None of these is an error with no pad there: a pause menu calls
+            // them whether or not one is.
+            SetRumble: (i: number, low: number, high: number) => this._pads.rumble(i, low, high),
+            StopRumble: (i: number) => this._pads.stopRumble(i),
+            PauseHaptics: () => this._pads.pauseHaptics(),
+            ResumeHaptics: () => this._pads.resumeHaptics(),
             GetTouchCount: () => this._touches.length,
             GetTouchFingerId: (i: number) => this._touches[i]?.fingerId ?? -1,
             GetTouchPositionX: (i: number) => this._touches[i]?.x ?? 0,

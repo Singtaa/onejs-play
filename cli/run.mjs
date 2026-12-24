@@ -139,22 +139,7 @@ export class Game {
      * with text contributes one line.
      */
     async read() {
-        const out = await this.eval(`(() => {
-            const lines = []
-            // Only elements that carry text are asked for it: reading .text
-            // on a plain VisualElement makes the CS proxy log a probe error.
-            const textual = (el) => { try { return /Text|Label|Button/.test(String(el.__csType)) } catch { return false } }
-            const walk = (el, d) => {
-                if (!el || d > 16) return
-                try { if (textual(el) && typeof el.text === "string" && el.text.length) lines.push(el.text) } catch {}
-                let n = 0
-                try { n = el.childCount || 0 } catch {}
-                for (let i = 0; i < n; i++) { try { walk(el.hierarchy.ElementAt(i), d + 1) } catch {} }
-            }
-            walk(globalThis.__root, 0)
-            return JSON.stringify(lines)
-        })()`)
-        return JSON.parse(out)
+        return JSON.parse(await this.eval(readExpression()))
     }
 
     /**
@@ -203,9 +188,9 @@ export class Game {
     async click(x, y) {
         const p = { x, y }
         await this.browser.mouse("mouseMoved", p.x, p.y)
-        await this.browser.mouse("mousePressed", p.x, p.y)
+        await this.pointerEdge("mousePressed", p.x, p.y)
         await sleep(70)
-        await this.browser.mouse("mouseReleased", p.x, p.y)
+        await this.pointerEdge("mouseReleased", p.x, p.y)
         this.pointer = p
     }
 
@@ -214,15 +199,27 @@ export class Game {
         const a = { x: x1, y: y1 }
         const b = { x: x2, y: y2 }
         await this.browser.mouse("mouseMoved", a.x, a.y)
-        await this.browser.mouse("mousePressed", a.x, a.y)
+        await this.pointerEdge("mousePressed", a.x, a.y)
         this.browser.down = true
         for (let i = 1; i <= steps; i++) {
             await this.browser.mouse("mouseMoved", a.x + ((b.x - a.x) * i) / steps, a.y + ((b.y - a.y) * i) / steps)
             await sleep(30)
         }
         this.browser.down = false
-        await this.browser.mouse("mouseReleased", b.x, b.y)
+        await this.pointerEdge("mouseReleased", b.x, b.y)
         this.pointer = b
+    }
+
+    /**
+     * Sends a press or a release and waits for a frame to take it, as keyEdge
+     * does for a key. The cart reads the pointer once a frame, so a press and
+     * a move that share one are a press where the move ended, and a drag that
+     * never began.
+     */
+    async pointerEdge(type, x, y) {
+        const before = await this.frame()
+        await this.browser.mouse(type, x, y)
+        await this.frameAfter(before)
     }
 
     /** The container's frame counter: how many frames the game has run. */
@@ -237,7 +234,8 @@ export class Game {
      * since the previous one.
      */
     async frameAfter(frame, timeoutMs = 15000) {
-        return this.until(async () => (await this.frame()) > frame, {
+        // Any other frame: a press that restarts the cart starts the count again.
+        return this.until(async () => { const now = await this.frame(); return Number.isFinite(now) && now !== frame }, {
             timeoutMs, every: 5, what: `the cart to run a frame after frame ${frame}`,
         })
     }
@@ -309,30 +307,53 @@ export class Game {
 }
 
 /**
+ * The page function that hands `visit` each element with text, in screen
+ * order, until it returns true. However deep: a limit would leave the text
+ * past it off the screen without a word, and a tree has an end.
+ *
+ * Only elements that carry text are asked for it, since reading .text on a
+ * plain VisualElement makes the CS proxy log a probe error.
+ */
+const WALK_TEXT = `(visit) => {
+            const textual = (el) => { try { return /Text|Label|Button/.test(String(el.__csType)) } catch { return false } }
+            const walk = (el) => {
+                if (!el) return false
+                try { if (textual(el) && typeof el.text === "string" && visit(el)) return true } catch {}
+                let n = 0
+                try { n = el.childCount || 0 } catch {}
+                for (let i = 0; i < n; i++) { try { if (walk(el.hierarchy.ElementAt(i))) return true } catch {} }
+                return false
+            }
+            walk(globalThis.__root)
+        }`
+
+/** The page expression `read` asks: every text on screen, in order. */
+export function readExpression() {
+    return `(() => {
+        const lines = []
+        ;(${WALK_TEXT})((el) => { if (el.text.length) lines.push(el.text) })
+        return JSON.stringify(lines)
+    })()`
+}
+
+/**
  * The page expression `find` polls: the rectangle of the first laid out
  * element, in the order `read()` walks, whose text matches, or null.
  * `spec` is `{ text }` or a RegExp's `{ source, flags }`.
  */
-function findExpression(spec) {
+export function findExpression(spec) {
     return `(() => {
         const spec = ${JSON.stringify(spec)}
         const re = spec.source === undefined ? null : new RegExp(spec.source, spec.flags)
         const hit = (t) => re ? re.test(t) : t === spec.text
-        const textual = (el) => { try { return /Text|Label|Button/.test(String(el.__csType)) } catch { return false } }
         let found = null
-        const walk = (el, d) => {
-            if (!el || d > 16 || found) return
-            try {
-                if (textual(el) && typeof el.text === "string" && hit(el.text)) {
-                    const b = el.worldBound
-                    if (Number.isFinite(b.width) && b.width > 0 && b.height > 0) found = { x: b.x, y: b.y, width: b.width, height: b.height }
-                }
-            } catch {}
-            let n = 0
-            try { n = el.childCount || 0 } catch {}
-            for (let i = 0; i < n; i++) { try { walk(el.hierarchy.ElementAt(i), d + 1) } catch {} }
-        }
-        walk(globalThis.__root, 0)
+        ;(${WALK_TEXT})((el) => {
+            if (!hit(el.text)) return false
+            const b = el.worldBound
+            if (!(Number.isFinite(b.width) && b.width > 0 && b.height > 0)) return false
+            found = { x: b.x, y: b.y, width: b.width, height: b.height }
+            return true
+        })
         return JSON.stringify(found)
     })()`
 }

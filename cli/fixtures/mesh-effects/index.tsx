@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { mount, useScene, tex, type Scene, type Actor, type ActorLight, type MeshModel, type MeshModelOptions } from "oj"
+import { mount, useFrame, useScene, tex, type Scene, type Actor, type ActorLight, type MeshModel, type MeshModelOptions } from "oj"
 
 // A scene with no light at all: no sun, no ambient, a black background. A flat quad fills the
 // view from straight above, so the middle pixel is what the quad draws. mesh-effects.playtest.mjs
@@ -31,6 +31,13 @@ type Shown = {
 
 let live: { model: MeshModel, actor: Actor }[] = []
 
+// The scene's clock as a flipbook reads it: the frames' time since the first
+// flipbook was made, held while the scene is paused, as the scene keeps its own
+// (models.ts). The playtest pauses the scene for each flipbook read, so the
+// screenshot shows the clock this reports.
+let flipClock = 0
+let flipClockRuns = false
+
 function quad(scene: Scene, y: number, look: Partial<MeshModelOptions>, flash?: string, light?: ActorLight) {
     const h = 40
     const model = scene.mesh({
@@ -58,6 +65,7 @@ function show(scene: Scene, { look = {}, floor, fog, pixels, halfPixels, flipboo
     scene.waterline(waterline === undefined ? false : { color: "#ff0000", ...waterline })
     if (floor !== undefined) quad(scene, -1, { color: floor, unlit: true })
     if (bare === true) return
+    if (flipbook) flipClockRuns = true
     const picture = (channel: number, alpha?: number) => tex.pixels(64, 64, solid(channel, alpha)).texture()
     const texture = pixels ? { texture: picture(0) } : halfPixels ? { texture: picture(0, 128) } : flipbook ? { texture: { frames: [picture(0), picture(2)], seconds: 2 } } : {}
     quad(scene, 0, { color: "#ffffff", ...texture, ...look }, flash, light)
@@ -70,12 +78,17 @@ function Effects() {
         ambient: { sky: "#000000", ground: "#000000", intensity: 0 },
         background: "#000000",
     })
+    useFrame((dt: number) => {
+        if (flipClockRuns && scene && !scene.paused) flipClock += dt
+    })
     useEffect(() => {
         if (!scene) return
         ;(globalThis as any).meshEffects = {
             show: (s: Shown) => show(scene, s),
             // The waterline a metre below, its colour and strength kept.
             lower: () => scene.waterline({ y: -1 }),
+            pause: (on: boolean) => { scene.paused = on },
+            clock: () => flipClock,
         }
     }, [scene])
     return null
