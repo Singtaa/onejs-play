@@ -19,10 +19,13 @@ const script = containerBoot({
     runtime: "/runtime/x", manifest: {}, bundle: "function bundle(){}", report: "function report(){}",
 })
 
+/** What the script reads of an event: a pointer's has its kind, a focus or blur does not. */
+interface Heard { isTrusted: boolean, pointerType?: string }
+
 interface Harness {
     focused: { value: boolean }
     sent: string[]
-    fire: (target: "window" | "root", type: string, event?: { isTrusted: boolean }) => void
+    fire: (target: "window" | "root", type: string, event?: Heard) => void
 }
 
 function run(): Harness {
@@ -32,7 +35,7 @@ function run(): Harness {
 
     const focused = { value: false }
     const sent: string[] = []
-    type Listener = (e: { isTrusted: boolean }) => void
+    type Listener = (e: Heard) => void
     const on = { window: new Map<string, Listener[]>(), root: new Map<string, Listener[]>() }
     const adder = (where: Map<string, Listener[]>) => (type: string, fn: Listener) => {
         where.set(type, [...(where.get(type) ?? []), fn])
@@ -50,7 +53,7 @@ function run(): Harness {
 
     return {
         focused, sent,
-        fire: (target, type, event = { isTrusted: true }) => { for (const fn of on[target].get(type) ?? []) fn(event) },
+        fire: (target, type, event = { isTrusted: true, pointerType: "mouse" }) => { for (const fn of on[target].get(type) ?? []) fn(event) },
     }
 }
 
@@ -92,6 +95,16 @@ describe("the container page lends Unity focus under the pointer", () => {
         // And lends again on the way back in.
         h.fire("window", "pointermove")
         expect(h.sent).toEqual(["focus", "blur", "focus"])
+    })
+
+    /**
+     * A pointer that cannot hover leaves the page when it lifts, before its touchend. A blur there
+     * made Unity drop the touchend, so whatever a finger dragged stayed held (staging, 23 Dec: 9 of 9).
+     */
+    it.each(["touch", "pen"])("keeps the loan when a %s lifts, so Unity hears the end of the drag", (pointerType) => {
+        h.fire("window", "pointermove", { isTrusted: true, pointerType })
+        h.fire("root", "pointerleave", { isTrusted: true, pointerType })
+        expect(h.sent).toEqual(["focus"])
     })
 
     /** Clicked into while lent: the focus is real now, and leaving must not tell Unity otherwise. */

@@ -116,7 +116,7 @@ const HELP = `usage: ${COMMAND} <command> [options]
   clone <cart> [dir]    clone @handle/name, a sid or a clone URL; git pull and push then
                           work in it with OJ_TOKEN set or after login, and no token is stored
 
-  A file of an image, sound, font or model type that is 1 MB or more leaves git: init and clone
+  A file of an image, sound, font or model type that is 64 KB or more leaves git: init and clone
   make ${BIN} this clone's git filter and pre-push hook, so git add commits a pointer, git push
   sends the bytes first, and a checkout puts the real file back (filter-process and pre-push
   are what git runs for that)

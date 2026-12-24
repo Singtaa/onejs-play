@@ -384,7 +384,7 @@ both were invisible from the outside:
 
 ### Big files leave git
 
-A file of an image, sound, font or model type that is 1 MB or more is stored
+A file of an image, sound, font or model type that is 64 KB or more is stored
 outside git (the site's `docs/refs-and-assets.md`, Part 2). The commit holds
 Git LFS's three line pointer, and the bytes go to the site's store, named by
 their SHA-256 and served by Cloudflare's cache. Nothing changes in the game:
@@ -417,8 +417,22 @@ one `filter=oj` line per stored type in `.git/info/attributes`, and a
 git runs one filter process per command, over its long-running filter
 protocol, rather than one node per file. What git runs is never handed off to
 the cart's own ojplay, which may predate it. A file committed whole before
-init is still in git, and init names it: the next commit of it stores it
-outside.
+init is still in git, and init names it. A file already committed keeps its
+form, whole or a pointer, until its bytes change (`committedForm`), so an
+ojplay with another line never shows an untouched file as modified. The line
+was 1 MB up to 0.19.0. To move every file at once rather than as each changes,
+from a clean working folder:
+
+```bash
+git rm -rq --cached . && git add . && git commit -m "Store files outside git"
+```
+
+What history already holds stays there; only what comes after is smaller.
+
+Files move several at a time. A push asks about 300 files in one request and
+sends eight at once, and past 20 files it says a line a request rather than one
+a file. A checkout uses the filter protocol's `delay`: git hands over every
+path first, so what the cache lacks is fetched together.
 
 A clone whose `origin` is not the site's and that already commits pointers
 (init and the push both name them) turns them back into whole files with one

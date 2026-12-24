@@ -122,7 +122,7 @@ function load(src) {
  *
  * A synthetic focus event on the window is what Unity listens to, and it
  * leaves the real focus where it was, so the editor beside a preview keeps
- * the keyboard. The blur goes back when the pointer leaves a page that is
+ * the keyboard. The blur goes back when the mouse leaves a page that is
  * still unfocused; a page clicked into meanwhile has real focus and is left
  * alone, and a real blur after it ends the loan, so the next wheel lends
  * again. The wheel lends too, since a Next pill hands focus to the editor with
@@ -135,8 +135,10 @@ function load(src) {
         lent = true
         dispatchEvent(new FocusEvent("focus"))
     }
-    function takeBack() {
-        if (!lent) return
+    // A mouse only: a finger or pen leaves when it lifts, before its touchend, and
+    // a blur there makes Unity drop the touchend and keep what it dragged held.
+    function takeBack(e) {
+        if (!lent || e.pointerType !== "mouse") return
         lent = false
         if (!document.hasFocus()) dispatchEvent(new FocusEvent("blur"))
     }

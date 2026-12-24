@@ -1,7 +1,7 @@
 /**
  * Stored files, from a terminal (play.onejs.com's docs/refs-and-assets.md, Part 2).
  *
- * A file of an asset type that is 1 MB or more leaves git: the commit holds
+ * A file of an asset type that is 64 KB or more leaves git: the commit holds
  * Git LFS's three line pointer and the bytes go to the site's store, named by
  * their SHA-256. Nothing about that is the person's to do. `ojplay init` makes
  * ojplay this clone's git filter and pre-push hook, in .git/config,
@@ -16,6 +16,10 @@
  *               tip holds a pointer, since nothing can take those bytes
  *   checkout    the smudge filter puts the real bytes back, from the cache or
  *               the store, so the working folder always holds the real file
+ *
+ * A file already committed keeps the form it was committed in, whole or as a
+ * pointer, until its bytes change (committedForm): a new line here must not
+ * make every clone's untouched files read as modified.
  *
  * One long-running filter process per git command (git's filter protocol,
  * version 2), not one node per file.
@@ -34,7 +38,7 @@ import { addressFromRemote, sidFromRemote, tokenOf } from "./site.mjs"
 import { COMMAND, PACKAGE } from "../build/command.mjs"
 
 /** A file of a stored type at least this big leaves git. PlaySite STORE_MIN_BYTES. */
-export const STORE_MIN_BYTES = 1024 * 1024
+export const STORE_MIN_BYTES = 64 * 1024
 
 /** Where the store serves a file a cart's own site does not answer for. PlaySite STORE_ORIGIN. */
 export const STORE_ORIGIN = "https://store.onejsusercontent.com"
@@ -44,6 +48,14 @@ const VERSION = "version https://git-lfs.github.com/spec/v1"
 const MAX_POINTER_BYTES = 1024
 const HOOK_MARK = "# ojplay pre-push: sends stored files before the push"
 const isModelPack = (name) => name.toLowerCase().endsWith(".ojbundle")
+
+/** Files asked about in one request. The site takes 1000, and looks each of them up in its bucket. */
+const BATCH = 300
+/** Files moved at once, below BIG_BYTES. A bigger one moves alone, since it is held in memory whole. */
+const AT_ONCE = 8
+const BIG_BYTES = 8 * 1024 * 1024
+/** A push of more files than this says one line per request rather than one per file. */
+const SAID_SINGLY = 20
 
 /** Whether a file at `name` of `size` bytes leaves git. */
 export function isStored(name, size) {
@@ -93,6 +105,25 @@ export function parsePointer(data) {
 
 const sha256Of = (data) => createHash("sha256").update(data).digest("hex")
 
+const sizeLabel = (n) => n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`
+
+/** Names for a sentence, the first five of a long list. */
+const nameList = (names) => names.length <= 6 ? names.join(", ") : `${names.slice(0, 5).join(", ")} and ${names.length - 5} more`
+
+function* batches(files) {
+    for (let at = 0; at < files.length; at += BATCH) yield files.slice(at, at + BATCH)
+}
+
+/** Runs `work` on each of `items` ({ size }), AT_ONCE at a time, then the big ones one by one. */
+async function several(items, work) {
+    const small = items.filter((i) => i.size < BIG_BYTES)
+    let next = 0
+    await Promise.all(Array.from({ length: Math.min(AT_ONCE, small.length) }, async () => {
+        while (next < small.length) await work(small[next++])
+    }))
+    for (const item of items) if (item.size >= BIG_BYTES) await work(item)
+}
+
 export function storeDir() {
     return path.join(home(), "store")
 }
@@ -131,15 +162,46 @@ export function storesHere(cwd) {
     return !origin || lfsEndpoint(origin) !== null
 }
 
+/** The id git gives `data` as a blob, in the hash that `like`, an id of the same repository, is in. */
+function blobId(data, like) {
+    return createHash(like.length === 64 ? "sha256" : "sha1").update(`blob ${data.byteLength}\0`).update(data).digest("hex")
+}
+
+/**
+ * Asks how this clone's index holds a file: `(name, data, pointer)` answers
+ * "whole" or "pointer" when it holds these very bytes in that form, else null.
+ * The index is read once, at the first question.
+ */
+export function committedForm(cwd) {
+    let ids = null
+    return (name, data, pointer) => {
+        if (ids === null) {
+            ids = new Map()
+            for (const entry of (gitOut(["ls-files", "-s", "-z", "--full-name"], cwd) ?? "").split("\0")) {
+                const m = /^\d+ ([0-9a-f]+) 0\t(.+)$/s.exec(entry)
+                if (m !== null) ids.set(m[2], m[1])
+            }
+        }
+        const id = ids.get(name)
+        if (id === undefined) return null
+        return blobId(data, id) === id ? "whole" : blobId(pointer, id) === id ? "pointer" : null
+    }
+}
+
 /**
  * What `git add` stores for the file at `name`: its pointer when it leaves git,
- * else the file. `stores` is storesHere for the clone; false keeps every file whole.
+ * else the file. `stores` is storesHere for the clone; false keeps every file
+ * whole. `committed` is committedForm for the clone: a file whose bytes have not
+ * changed stays as it was committed, whatever its size.
  */
-export function clean(name, data, { stores = true } = {}) {
-    if (!stores || parsePointer(data) !== null || !isStored(name, data.byteLength)) return data
+export function clean(name, data, { stores = true, committed = () => null } = {}) {
+    if (!stores || !isUploadableAsset(name) || parsePointer(data) !== null) return data
     const sha256 = sha256Of(data)
+    const pointer = Buffer.from(formatPointer({ sha256, size: data.byteLength }))
+    const form = committed(name, data, pointer) ?? (isStored(name, data.byteLength) ? "pointer" : "whole")
+    if (form === "whole") return data
     keep(sha256, data)
-    return Buffer.from(formatPointer({ sha256, size: data.byteLength }))
+    return pointer
 }
 
 /**
@@ -153,14 +215,15 @@ export async function smudge(name, data, { cwd, say = (line) => process.stderr.w
     if (pointer === null) return data
     const have = readCached(pointer.sha256, pointer.size)
     if (have !== null) return have
-    try {
-        const fetched = await fetchStored(cwd, { ...pointer, name })
-        keep(pointer.sha256, fetched)
-        return fetched
-    } catch (error) {
-        say(`${name} is left as a pointer: ${error.message}`)
-        return data
-    }
+    sayMissing(await fetchStored(cwd, [{ ...pointer, name }]), say)
+    return readCached(pointer.sha256, pointer.size) ?? data
+}
+
+/** Says which files a checkout leaves as pointers, a line per reason. `failed` is fetchStored's answer. */
+function sayMissing(failed, say) {
+    const reasons = new Map()
+    for (const [name, why] of failed) reasons.set(why, [...(reasons.get(why) ?? []), name])
+    for (const [why, names] of reasons) say(`${nameList(names)} ${names.length === 1 ? "is left as a pointer" : "are left as pointers"}: ${why}`)
 }
 
 function gitOut(args, cwd) {
@@ -172,6 +235,16 @@ function gitOut(args, cwd) {
 export function lfsEndpoint(url) {
     if (typeof url !== "string" || (sidFromRemote(url) === null && addressFromRemote(url) === null)) return null
     return `${url.replace(/\/$/, "")}/info/lfs`
+}
+
+/**
+ * The headers for the transfer the site's `action` names: the ones it asks
+ * for, and the token only when the bytes are the site's own to move, as a
+ * private cart's are where no bucket signs for them. A signed URL carries its own.
+ */
+function transferHeaders(action, endpoint, bearer) {
+    const sameSite = new URL(action.href).origin === new URL(endpoint).origin
+    return { ...action.header, ...(sameSite && bearer ? { authorization: `Bearer ${bearer}` } : {}) }
 }
 
 async function lfsBatch(endpoint, operation, objects, bearer) {
@@ -190,21 +263,43 @@ async function lfsBatch(endpoint, operation, objects, bearer) {
     return body.objects
 }
 
-/** One stored file's bytes, through the cart's own remote when it is the site's, checked against their hash. */
-export async function fetchStored(cwd, { sha256, size, name }) {
-    const remote = gitOut(["remote", "get-url", "origin"], cwd)?.trim()
-    const endpoint = lfsEndpoint(remote)
-    let href = `${STORE_ORIGIN}/${storeKey(sha256, name)}`
-    if (endpoint !== null) {
-        const [answer] = await lfsBatch(endpoint, "download", [{ oid: sha256, size, name }], tokenOf(cwd))
-        if (answer?.error) throw new Error(answer.error.message)
-        href = answer.actions.download.href
+/**
+ * Puts the bytes of `files` ({ sha256, size, name }) in the cache, through the
+ * cart's own remote when it is the site's, each checked against its hash.
+ * Answers the ones that did not come: name to why.
+ */
+export async function fetchStored(cwd, files) {
+    const failed = new Map()
+    const endpoint = lfsEndpoint(gitOut(["remote", "get-url", "origin"], cwd)?.trim())
+    const bearer = endpoint === null ? null : tokenOf(cwd)
+    for (const part of batches(files)) {
+        const answers = new Map()
+        if (endpoint !== null) {
+            try {
+                const asked = part.map((f) => ({ oid: f.sha256, size: f.size, name: f.name }))
+                for (const answer of await lfsBatch(endpoint, "download", asked, bearer)) answers.set(answer.oid, answer)
+            } catch (error) {
+                for (const f of part) failed.set(f.name, error.message)
+                continue
+            }
+        }
+        await several(part, async ({ sha256, size, name }) => {
+            try {
+                const answer = answers.get(sha256)
+                if (answer?.error) throw new Error(answer.error.message)
+                if (endpoint !== null && !answer?.actions?.download) throw new Error("the site did not say where it is")
+                const href = answer?.actions.download.href ?? `${STORE_ORIGIN}/${storeKey(sha256, name)}`
+                const response = await fetch(href, answer ? { headers: transferHeaders(answer.actions.download, endpoint, bearer) } : {})
+                if (!response.ok) throw new Error(`${response.status} from ${new URL(href).host}`)
+                const data = Buffer.from(await response.arrayBuffer())
+                if (data.byteLength !== size || sha256Of(data) !== sha256) throw new Error("the bytes that came back are not the file the pointer names")
+                keep(sha256, data)
+            } catch (error) {
+                failed.set(name, error.message)
+            }
+        })
     }
-    const response = await fetch(href)
-    if (!response.ok) throw new Error(`${response.status} from ${new URL(href).host}`)
-    const data = Buffer.from(await response.arrayBuffer())
-    if (sha256Of(data) !== sha256) throw new Error("the bytes that came back are not the file the pointer names")
-    return data
+    return failed
 }
 
 // ---------- git's long-running filter protocol, version 2 ----------
@@ -282,7 +377,13 @@ async function lines(read) {
     }
 }
 
-/** `ojplay filter-process`, which git starts as this clone's filter.oj.process. */
+/**
+ * `ojplay filter-process`, which git starts as this clone's filter.oj.process.
+ *
+ * A checkout of files the cache lacks is delayed (git's word): git hands over
+ * every path first, then asks which are ready, so their bytes are fetched
+ * several at once rather than one path at a time.
+ */
 export async function filterProcess({ input = process.stdin, output = process.stdout, cwd = process.cwd() } = {}) {
     const read = packets(input)
     const w = writer(output)
@@ -293,17 +394,32 @@ export async function filterProcess({ input = process.stdin, output = process.st
     w.text("git-filter-server"); w.text("version=2"); w.flush()
     await w.send()
     const offered = await lines(read)
-    for (const capability of ["clean", "smudge"]) {
+    for (const capability of ["clean", "smudge", "delay"]) {
         if (offered?.includes(`capability=${capability}`)) w.text(`capability=${capability}`)
     }
     w.flush()
     await w.send()
 
     const stores = storesHere(cwd)
+    const committed = committedForm(cwd)
+    const say = (line) => process.stderr.write(`[ojplay] ${line}\n`)
+    /** Delayed paths, each to the pointer git gave for it: git asks again with no content. */
+    const delayed = new Map()
+    let waiting = []
     for (;;) {
         const headers = await lines(read)
         if (headers === null) return 0
         const field = (key) => headers.find((h) => h.startsWith(`${key}=`))?.slice(key.length + 1)
+        if (field("command") === "list_available_blobs") {
+            // Every path named is asked for again, also one whose bytes did not come: it stays a pointer.
+            const part = waiting.splice(0, BATCH)
+            if (part.length > 0) sayMissing(await fetchStored(cwd, part), say)
+            for (const { name } of part) w.text(`pathname=${name}`)
+            w.flush()
+            w.text("status=success"); w.flush()
+            await w.send()
+            continue
+        }
         const parts = []
         for (;;) {
             const p = await read()
@@ -313,8 +429,20 @@ export async function filterProcess({ input = process.stdin, output = process.st
         }
         const content = Buffer.concat(parts)
         const name = field("pathname") ?? ""
+        const pointer = field("can-delay") === "1" ? parsePointer(content) : null
+        if (pointer !== null && readCached(pointer.sha256, pointer.size) === null) {
+            delayed.set(name, { data: content, pointer })
+            waiting.push({ ...pointer, name })
+            w.text("status=delayed"); w.flush()
+            await w.send()
+            continue
+        }
         try {
-            const result = field("command") === "clean" ? clean(name, content, { stores }) : await smudge(name, content, { cwd })
+            const late = delayed.get(name)
+            delayed.delete(name)
+            const result = field("command") === "clean" ? clean(name, content, { stores, committed })
+                : late !== undefined ? readCached(late.pointer.sha256, late.pointer.size) ?? late.data
+                    : await smudge(name, content, { cwd, say })
             w.text("status=success"); w.flush()
             w.data(result); w.flush()
             w.flush()
@@ -382,50 +510,63 @@ export function pointersAtTips(cwd, updates) {
     return pointersAmong(cwd, names)
 }
 
-const megabytes = (n) => `${(n / (1024 * 1024)).toFixed(1)} MB`
-
 /** The one step that turns committed pointers back into whole files, for a clone whose origin is not the site's. */
 export const UNSTORE_STEP = `git add --renormalize . && git commit -m "Keep stored files whole"`
 
-/** Sends what the store lacks of `files` through the cart's LFS endpoint, a line each. Answers how many were sent. */
+/**
+ * Sends what the store lacks of `files` through the cart's LFS endpoint, saying
+ * a line each, or a line a request when there are many. Answers how many were
+ * sent. What a failed push sent stays in the store, so the next one goes on
+ * from there.
+ */
 export async function sendStored(cwd, endpoint, files, { bearer, say }) {
-    const answers = await lfsBatch(endpoint, "upload", files.map((f) => ({ oid: f.sha256, size: f.size, name: f.name })), bearer)
     const problems = []
+    const singly = files.length <= SAID_SINGLY
     let sent = 0
-    for (const answer of answers) {
-        const file = files.find((f) => f.sha256 === answer.oid && f.size === answer.size)
-        const name = file?.name ?? answer.oid
-        if (answer.error) { problems.push(`${name}: ${answer.error.message}`); continue }
-        if (!answer.actions?.upload) { say(`assets: ${name} ${megabytes(answer.size)}, already stored`); continue }
-        const data = readCached(answer.oid, answer.size) ?? fromWorkingTree(cwd, file)
-        if (data === null) {
-            problems.push(`${name}: its bytes are not in ${storeDir()} or the working folder. Check out the commit that added it and run ${COMMAND} push again.`)
-            continue
-        }
-        // Credentials go only to the site itself, as git-lfs sends them: a presigned URL carries its own.
-        const sameSite = new URL(answer.actions.upload.href).origin === new URL(endpoint).origin
-        const put = await fetch(answer.actions.upload.href, {
-            method: "PUT",
-            headers: { ...answer.actions.upload.header, ...(sameSite && bearer ? { authorization: `Bearer ${bearer}` } : {}) },
-            body: data,
+    let had = 0
+    for (const part of batches(files)) {
+        const answers = await lfsBatch(endpoint, "upload", part.map((f) => ({ oid: f.sha256, size: f.size, name: f.name })), bearer)
+        await several(answers, async (answer) => {
+            const file = part.find((f) => f.sha256 === answer.oid && f.size === answer.size)
+            const name = file?.name ?? answer.oid
+            try {
+                if (answer.error) throw new Error(answer.error.message)
+                if (!answer.actions?.upload) {
+                    had++
+                    if (singly) say(`assets: ${name} ${sizeLabel(answer.size)}, already stored`)
+                    return
+                }
+                await sendOne(cwd, endpoint, answer, file, bearer)
+                sent++
+                if (singly) say(`assets: ${name} ${sizeLabel(answer.size)}, sent`)
+            } catch (error) {
+                problems.push(`${name}: ${error.message}`)
+            }
         })
-        if (!put.ok && put.status !== 412) {
-            problems.push(`${name}: the store answered ${put.status}: ${(await put.text()).slice(0, 200)}`)
-            continue
-        }
-        if (answer.actions.verify) {
-            const verified = await fetch(answer.actions.verify.href, {
-                method: "POST",
-                headers: { accept: LFS_TYPE, "content-type": LFS_TYPE, ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
-                body: JSON.stringify({ oid: answer.oid, size: answer.size }),
-            })
-            if (!verified.ok) { problems.push(`${name}: ${(await verified.json().catch(() => ({}))).message ?? `verify answered ${verified.status}`}`); continue }
-        }
-        sent++
-        say(`assets: ${name} ${megabytes(answer.size)}, sent`)
+        if (problems.length > 0) throw new Error([...problems.slice(0, SAID_SINGLY), ...(problems.length > SAID_SINGLY ? [`and ${problems.length - SAID_SINGLY} more`] : [])].join("\n"))
+        if (!singly) say(`assets: ${sent + had} of ${files.length} files, ${sent} sent, ${had} already stored`)
     }
-    if (problems.length > 0) throw new Error(problems.join("\n"))
     return sent
+}
+
+/** Sends one file's bytes where the site's `answer` says, and has the site verify them. Throws what went wrong. */
+async function sendOne(cwd, endpoint, answer, file, bearer) {
+    const data = readCached(answer.oid, answer.size) ?? fromWorkingTree(cwd, file)
+    if (data === null) throw new Error(`its bytes are not in ${storeDir()} or the working folder. Check out the commit that added it and run ${COMMAND} push again.`)
+    const put = await fetch(answer.actions.upload.href, {
+        method: "PUT",
+        headers: transferHeaders(answer.actions.upload, endpoint, bearer),
+        body: data,
+    })
+    // 412: the store already had these bytes under this name, which is what was wanted.
+    if (!put.ok && put.status !== 412) throw new Error(`the store answered ${put.status}: ${(await put.text()).slice(0, 200)}`)
+    if (!answer.actions.verify) return
+    const verified = await fetch(answer.actions.verify.href, {
+        method: "POST",
+        headers: { accept: LFS_TYPE, "content-type": LFS_TYPE, ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+        body: JSON.stringify({ oid: answer.oid, size: answer.size }),
+    })
+    if (!verified.ok) throw new Error((await verified.json().catch(() => ({}))).message ?? `verify answered ${verified.status}`)
 }
 
 function fromWorkingTree(cwd, file) {
@@ -533,24 +674,27 @@ export function setupStore(root) {
         fs.chmodSync(hook, 0o755)
     }
     const stores = storesHere(root)
-    if (stores) lines.push(`stored files: files of ${megabytes(STORE_MIN_BYTES)} or more leave git; their bytes are kept in ${storeDir()}`)
+    if (stores) lines.push(`stored files: files of ${sizeLabel(STORE_MIN_BYTES)} or more leave git; their bytes are kept in ${storeDir()}`)
     else lines.push(`stored files: origin is not a play.onejs.com remote, so files stay whole in git here; a push there refuses a pointer`)
 
     const pointers = pointerFiles(root)
     if (pointers.length > 0) {
         for (const name of pointers) fs.rmSync(path.join(root, name))
-        spawnSync("git", ["checkout", "--", ...pointers], { cwd: root, stdio: ["ignore", "ignore", "inherit"] })
+        // By stdin: a cart's stored files can be more names than a command line holds on Windows.
+        spawnSync("git", ["--literal-pathspecs", "checkout", "--pathspec-from-file=-", "--pathspec-file-nul"], {
+            cwd: root, input: pointers.join("\0"), stdio: ["pipe", "ignore", "inherit"],
+        })
         const still = pointerFiles(root)
-        lines.push(`stored files: ${pointers.length - still.length} of ${pointers.length} fetched${still.length > 0 ? `; still pointers: ${still.join(", ")}` : ""}`)
+        lines.push(`stored files: ${pointers.length - still.length} of ${pointers.length} fetched${still.length > 0 ? `; still pointers: ${nameList(still)}` : ""}`)
     }
     const committed = stores ? [] : pointersAtTips(root, [{ localSha: "HEAD" }])
     if (committed.length > 0) {
         const names = [...new Set(committed.map((f) => f.name))].sort()
-        lines.push(`stored files: ${names.join(", ")} ${names.length === 1 ? "is" : "are"} committed as a pointer, which a push to origin refuses; commit ${names.length === 1 ? "it" : "them"} whole: ${UNSTORE_STEP}`)
+        lines.push(`stored files: ${nameList(names)} ${names.length === 1 ? "is" : "are"} committed as a pointer, which a push to origin refuses; commit ${names.length === 1 ? "it" : "them"} whole: ${UNSTORE_STEP}`)
     }
     const raw = stores ? rawStoredFiles(root) : []
     if (raw.length > 0) {
-        lines.push(`stored files: ${raw.join(", ")} ${raw.length === 1 ? "is" : "are"} still in git; the next commit of ${raw.length === 1 ? "it" : "them"} stores ${raw.length === 1 ? "it" : "them"} outside`)
+        lines.push(`stored files: ${nameList(raw)} ${raw.length === 1 ? "is" : "are"} still whole in git; ${raw.length === 1 ? "it leaves" : "each leaves"} the next time it changes`)
     }
     return lines
 }
@@ -572,15 +716,16 @@ function pointerFiles(root) {
     })
 }
 
-/** Tracked files committed whole that the rule would store: they leave git the next time they are committed. */
+/** Tracked files committed whole that the rule would store: each leaves git the next time its bytes change. */
 function rawStoredFiles(root) {
-    const listed = gitOut(["ls-files", "-s", "-z"], root) ?? ""
-    const big = []
-    for (const entry of listed.split("\0")) {
+    const names = new Map()
+    for (const entry of (gitOut(["ls-files", "-s", "-z"], root) ?? "").split("\0")) {
         const m = /^\d+ ([0-9a-f]+) \d\t(.+)$/s.exec(entry)
-        if (m === null || !isUploadableAsset(m[2])) continue
-        const size = Number(gitOut(["cat-file", "-s", m[1]], root))
-        if (size >= STORE_MIN_BYTES) big.push(m[2])
+        if (m !== null && isUploadableAsset(m[2])) names.set(m[2], m[1])
     }
-    return big
+    if (names.size === 0) return []
+    const sizes = new Map(spawnSync("git", ["cat-file", "--batch-check=%(objectname) %(objectsize)"], {
+        cwd: root, input: [...names.values()].join("\n") + "\n", encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+    }).stdout.split("\n").map((line) => line.split(" ")))
+    return [...names].filter(([, id]) => Number(sizes.get(id)) >= STORE_MIN_BYTES).map(([name]) => name)
 }
