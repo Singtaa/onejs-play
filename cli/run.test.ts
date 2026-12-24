@@ -154,4 +154,23 @@ describe("waiting for a frame", () => {
         await game.pointerEdge("mouseReleased", 1, 1)
         expect(counts).toEqual([2])
     })
+
+    const counting = (counts: number[]) => {
+        const browser = { listeners: new Set(), eval: async () => counts.length > 1 ? counts.shift() : counts[0], mouse: async () => {} }
+        return new Game({ root: ".", browser, server: {}, manifest: {}, say: () => {} } as any)
+    }
+
+    it("waits out every frame a script asks for, not only the next one", async () => {
+        const counts = [4, 4, 5, 6, 7, 8, 9]
+        const game = counting(counts)
+        await game.frameAfter(await game.frame() + 3)
+        expect(counts).toEqual([9])
+    })
+
+    it("goes on when the cart restarts while it waits", async () => {
+        const counts = [500, 501, NaN, 1, 2]
+        const game = counting(counts)
+        await game.frameAfter(await game.frame() + 3)
+        expect(counts).toEqual([2])
+    })
 })

@@ -43,6 +43,8 @@ export class Game {
          * suppression to itself, as Tools/playtest does.
          */
         this.errors = []
+        /** The last frame number read, so a lower one says the cart restarted. */
+        this.lastFrame = 0
         browser.listeners.add((line) => {
             if (line.level === "error") this.errors.push(line.text)
         })
@@ -224,18 +226,24 @@ export class Game {
 
     /** The container's frame counter: how many frames the game has run. */
     async frame() {
-        return Number(await this.eval("__ojPlay.runtime.oj.time.frame"))
+        const now = Number(await this.eval("__ojPlay.runtime.oj.time.frame"))
+        if (Number.isFinite(now)) this.lastFrame = now
+        return now
     }
 
     /**
      * Waits until the container has begun a frame after `frame`, which is when
      * input sent before now has reached the game: the container applies input
      * at frame boundaries, and a frame's callbacks see exactly what arrived
-     * since the previous one.
+     * since the previous one. A cart that restarts meanwhile counts from the
+     * start again, so a count lower than the last one read ends the wait too.
      */
     async frameAfter(frame, timeoutMs = 15000) {
-        // Any other frame: a press that restarts the cart starts the count again.
-        return this.until(async () => { const now = await this.frame(); return Number.isFinite(now) && now !== frame }, {
+        return this.until(async () => {
+            const last = this.lastFrame
+            const now = await this.frame()
+            return now > frame || now < last
+        }, {
             timeoutMs, every: 5, what: `the cart to run a frame after frame ${frame}`,
         })
     }
