@@ -288,6 +288,18 @@ describe("what is checked before anybody is asked for anything", () => {
         expect(has(`${HOME_PATH}/Kawaii.asset`)).toBe(true)
     })
 
+    it("does not call OneJS missing when the manifest names it and Unity has not fetched it", async () => {
+        app()
+        write("Packages/manifest.json", JSON.stringify({ dependencies: { "com.singtaa.onejs": "https://github.com/Singtaa/OneJS.git" } }))
+        await ready()
+        const done = await add()
+        expect(done.text).toContain("Unity has not fetched this project's OneJS yet")
+        expect(done.text).not.toContain("no OneJS yet")
+        expect(done.text).toContain("The theme draws onejs-ui's controls")
+        write("Packages/manifest.json", JSON.stringify({ dependencies: { "com.unity.ugui": "2.0.0" } }))
+        expect((await add()).text).toContain("no OneJS yet")
+    })
+
     it("names what is too old for the theme", async () => {
         const at = app()
         write("Packages/com.singtaa.onejs/package.json", JSON.stringify({ name: "com.singtaa.onejs", version: "3.9.22" }))

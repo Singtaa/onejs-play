@@ -131,6 +131,13 @@ export function older(have, need) {
     return false
 }
 
+/** The manifest names OneJS, which a project does before Unity has opened it and fetched its packages. */
+function asksForOneJS(project) {
+    try {
+        return JSON.parse(fs.readFileSync(path.join(project, "Packages", "manifest.json"), "utf8")).dependencies?.["com.singtaa.onejs"] !== undefined
+    } catch { return false }
+}
+
 function versionIn(folder) {
     try { return JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8")).version ?? null } catch { return null }
 }
@@ -275,7 +282,8 @@ export async function addTheme(slug, { cwd = process.cwd(), invoice, app: wanted
     const guide = whereIs(`${path.posix.dirname(pack.asset)}/${GUIDE}`)
 
     const onejs = oneJSOf(project)
-    if (onejs === null) say("this project has no OneJS yet, which the theme needs: https://onejs.com/docs/ai-setup")
+    if (onejs === null && asksForOneJS(project)) say("Unity has not fetched this project's OneJS yet: it does when it opens the project")
+    else if (onejs === null) say("this project has no OneJS yet, which the theme needs: https://onejs.com/docs/ai-setup")
     else if (older(versionIn(onejs), theme.onejs)) say(`this theme needs OneJS ${theme.onejs} or newer, and this project has ${versionIn(onejs)}: update OneJS`)
 
     if (app === null) {
@@ -301,6 +309,7 @@ export async function addTheme(slug, { cwd = process.cwd(), invoice, app: wanted
         print(`  import "onejs:themes"`)
         print(`  import { ThemeProvider } from "onejs-ui"`)
         print(`  <ThemeProvider theme="${slug}">...</ThemeProvider>      around the app`)
+        print("The theme draws onejs-ui's controls. Use those in place of onejs-react's, and the theme's colours in place of fixed ones.")
     }
     printGuide(guide, print)
     return 0
