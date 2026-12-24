@@ -24,7 +24,7 @@ vi.mock("./chrome.mjs", async (original) => ({
     launch: vi.fn(async () => fake.browser),
 }))
 
-const { start, loadScript } = await import("./run.mjs")
+const { start, loadScript, Game, readExpression, findExpression } = await import("./run.mjs")
 
 const STARTER = path.resolve(import.meta.dirname, "../examples/starter")
 
@@ -86,5 +86,72 @@ describe("a playtest's window", () => {
             const s = script(`export const window = ${bad}\nexport default async function () {}\n`)
             await expect(loadScript(s.file, s.dir)).rejects.toThrow("t.playtest.mjs's window must be [width, height] in CSS pixels")
         }
+    })
+})
+
+describe("the text on screen", () => {
+    type Element = { __csType: string, text?: string, childCount: number, hierarchy: { ElementAt(i: number): Element }, worldBound: object }
+    const el = (type: string, text: string | undefined, children: Element[] = [], height = 20): Element =>
+        ({ __csType: type, text, childCount: children.length, hierarchy: { ElementAt: (i) => children[i]! }, worldBound: { x: 1, y: 2, width: 30, height } })
+    const inside = (depth: number, leaf: Element) => {
+        let at = leaf
+        for (let i = 0; i < depth; i++) at = el("VisualElement", undefined, [at])
+        return at
+    }
+    const ask = (root: Element, expression: string) => {
+        ;(globalThis as any).__root = root
+        return JSON.parse((0, eval)(expression))
+    }
+    afterEach(() => { delete (globalThis as any).__root })
+
+    it("is read and found however deep it is", () => {
+        const root = inside(60, el("Label", "Save"))
+        expect(ask(root, readExpression())).toEqual(["Save"])
+        expect(ask(root, findExpression({ text: "Save" }))).toEqual({ x: 1, y: 2, width: 30, height: 20 })
+    })
+
+    it("is in screen order, and find takes the first that has been laid out", () => {
+        const root = el("VisualElement", undefined, [el("Label", "HP 1", [], 0), inside(3, el("TextElement", "HP 2")), el("Button", "HP 3"), el("Image", "HP 4")])
+        expect(ask(root, readExpression())).toEqual(["HP 1", "HP 2", "HP 3"])
+        ;(root.hierarchy.ElementAt(2) as any).worldBound = { x: 9, y: 9, width: 9, height: 9 }
+        expect(ask(root, findExpression({ source: "^hp", flags: "i" }))).toEqual({ x: 1, y: 2, width: 30, height: 20 })
+        expect(ask(root, findExpression({ text: "HP" }))).toBeNull()
+    })
+})
+
+// The cart reads the pointer once a frame. Here a frame begins only every
+// third time the driver asks which one it is, as on a busy machine.
+describe("a scripted pointer", () => {
+    const driven = () => {
+        let asked = 0
+        const sent: { type: string, frame: number }[] = []
+        const frame = () => Math.floor(asked / 3)
+        const browser = { listeners: new Set(), eval: async () => { asked++; return frame() }, mouse: async (type: string) => { sent.push({ type, frame: frame() }) } }
+        return { sent, game: new Game({ root: ".", browser, server: {}, manifest: {}, say: () => {} } as any) }
+    }
+    const frameOf = (sent: { type: string, frame: number }[], type: string) => sent.find((s) => s.type === type)!.frame
+
+    it("gives a drag's press a frame of its own, before the first move", async () => {
+        const { game, sent } = driven()
+        await game.drag(0, 0, 80, 0, 2)
+        const press = sent.findIndex((s) => s.type === "mousePressed")
+        expect(sent[press + 1]!.type).toBe("mouseMoved")
+        expect(sent[press + 1]!.frame).toBeGreaterThan(sent[press]!.frame)
+    })
+
+    it("gives a click's press and release a frame each", async () => {
+        const { game, sent } = driven()
+        await game.click(5, 5)
+        expect(frameOf(sent, "mouseReleased")).toBeGreaterThan(frameOf(sent, "mousePressed"))
+    })
+})
+
+describe("waiting for a frame", () => {
+    it("goes on when a press restarted the cart and its count", async () => {
+        const counts = [500, 500, NaN, 2]
+        const browser = { listeners: new Set(), eval: async () => counts.length > 1 ? counts.shift() : counts[0], mouse: async () => {} }
+        const game = new Game({ root: ".", browser, server: {}, manifest: {}, say: () => {} } as any)
+        await game.pointerEdge("mouseReleased", 1, 1)
+        expect(counts).toEqual([2])
     })
 })
