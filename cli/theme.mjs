@@ -195,7 +195,7 @@ async function loggedIn(site, project, { hasInvoice, print, say }) {
     if (login?.token) return login.token
     const show = (pending) => {
         print(`Give this link to the person: ${pending.url}`)
-        print(`They open it, sign in and press Allow (code ${pending.code})${hasInvoice ? "" : ", and enter their Asset Store invoice number there"}. Then run the same command again.`)
+        print(`They open it, sign in and press Allow (code ${pending.code})${hasInvoice ? "" : ", and enter their Asset Store invoice number there if they have one"}. Then run the same command again.`)
     }
     if (login?.pending && login.pending.until > Date.now()) {
         const polled = await ask(site, "/login/poll", { method: "POST", body: { poll: login.pending.poll } })
@@ -268,8 +268,8 @@ export async function addTheme(slug, { cwd = process.cwd(), invoice, app: wanted
     }
     if (link.body.why === "locked") {
         say(link.body.error)
-        print(`Give this link to the person: ${site}/account`)
-        print("They enter their Asset Store invoice number there. Then run the same command again.")
+        print(`Give this link to the person: ${link.body.link}`)
+        print(`${link.body.todo} Then run the same command again.`)
         return NEEDS_PERSON
     }
     if (link.status !== 200) throw refusal(link)
@@ -313,9 +313,10 @@ export async function listThemes({ cwd = process.cwd(), site: wantedSite, say = 
         answer = await ask(site, "")
     }
     if (answer.status !== 200) throw refusal(answer)
-    for (const theme of answer.body.themes) print(`${theme.slug.padEnd(12)} ${theme.name} ${theme.version}`)
-    if (answer.body.handle === undefined) say(`not logged in; ${ANYWHERE} theme add <theme> starts that`)
-    else say(`${answer.body.handle} ${answer.body.unlocked ? "has them all" : "has not unlocked them yet"}`)
+    const { handle, owned = [], themes } = answer.body
+    for (const theme of themes) print(`${theme.slug.padEnd(12)} ${theme.name} ${theme.version}`)
+    if (handle === undefined) say(`not logged in; ${ANYWHERE} theme add <theme> starts that`)
+    else say(`${handle} has ${owned.length === 0 ? "none of them yet" : owned.length === themes.length ? "them all" : owned.join(", ")}`)
     return 0
 }
 
