@@ -1,5 +1,5 @@
 /**
- * `ojplay theme`: OneJS's themes, from onejs.com into a Unity project.
+ * `ojplay theme`: OneJS's themes, from onejs.com into a Unity project or a cart.
  *
  * `theme add <theme>` does everything a command can. What needs a person, one
  * link to open the first time, it prints, and exits 4: the same command run
@@ -13,8 +13,10 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { ANYWHERE } from "../build/command.mjs"
+import { ignoreLocally, init } from "./init.mjs"
 import { home } from "./local.mjs"
 import { deviceName } from "./login.mjs"
+import { GUIDE, cartRecord, demoInApp, digest, filesForCart, hasDemo, putFiles, putInCart, sourceOf } from "./theme-files.mjs"
 import { oneJSOf, unityProjectOf } from "./unity.mjs"
 import { install, readPackage } from "./unitypackage.mjs"
 
@@ -43,30 +45,34 @@ async function ask(site, pathname, { method = "GET", body, token } = {}) {
 
 const refusal = (answer) => new Error(answer.body.error ?? `the site answered ${answer.status}`)
 
-/** The files a login may be in: home, or the project's Library (which git ignores) where home cannot be written, as in a sandbox. */
-const loginFiles = (project) => [path.join(home(), "themes.json"), ...(project === null ? [] : [path.join(project, "Library", "OneJS", "themes.json")])]
+/** Where a login is kept when home cannot be written, as in a sandbox: the project's Library, which git ignores, or the cart's .oj. */
+const spareHome = (project, cwd) => (project === null ? path.join(cwd, ".oj") : path.join(project, "Library", "OneJS"))
+
+/** The files a login may be in: home, or `spare`. */
+const loginFiles = (spare) => [path.join(home(), "themes.json"), path.join(spare, "themes.json")]
 
 function readLogins(file) {
     try { return JSON.parse(fs.readFileSync(file, "utf8")) } catch { return {} }
 }
 
 /** What this machine holds for the site: { token, handle }, or { pending: { code, url, poll, until } }, or null. */
-function loginFor(site, project) {
-    for (const file of loginFiles(project)) {
+function loginFor(site, spare) {
+    for (const file of loginFiles(spare)) {
         const login = readLogins(file)[site]
         if (login !== undefined) return login
     }
     return null
 }
 
-function saveLogin(site, project, login) {
-    forgetLogin(site, project)
-    const files = loginFiles(project)
+function saveLogin(site, spare, login) {
+    forgetLogin(site, spare)
+    const files = loginFiles(spare)
     for (const file of files) {
         try {
             fs.mkdirSync(path.dirname(file), { recursive: true })
             fs.writeFileSync(file, JSON.stringify({ ...readLogins(file), [site]: login }, null, 4) + "\n", { mode: 0o600 })
             fs.chmodSync(file, 0o600)
+            if (path.basename(spare) === ".oj" && file === files.at(-1)) ignoreLocally(path.dirname(spare), ".oj\n")
             return
         } catch (error) {
             if (file === files.at(-1)) throw new Error(`the login could not be saved in ${file}: ${error.message}`, { cause: error })
@@ -74,8 +80,8 @@ function saveLogin(site, project, login) {
     }
 }
 
-function forgetLogin(site, project) {
-    for (const file of loginFiles(project)) {
+function forgetLogin(site, spare) {
+    for (const file of loginFiles(spare)) {
         const { [site]: had, ...rest } = readLogins(file)
         if (had === undefined) continue
         try { fs.writeFileSync(file, JSON.stringify(rest, null, 4) + "\n", { mode: 0o600 }) } catch { /* a home nobody can write holds nothing we wrote */ }
@@ -157,41 +163,21 @@ function packsFolder(app) {
     }
 }
 
-/** The source files as they are in the project now, before an update replaces them. */
-function sourcesBefore(project, pack) {
-    const before = new Map()
-    for (const file of pack.files) {
-        const at = path.join(project, path.posix.dirname(pack.asset), `${file.path}.txt`)
-        if (fs.existsSync(at)) before.set(file.guid, fs.readFileSync(at, "utf8"))
-    }
-    return before
-}
-
 /**
  * The theme's source in the app, where JSRunner's Packs tab would extract it.
  * A file somebody changed there is theirs and stays. Answers those kept.
  */
-function extract(app, pack, assets, before) {
+function extract(app, pack, assets, was) {
     const folder = path.join(app, packsFolder(app), ...pack.folder.split("/"))
-    const kept = []
-    fs.mkdirSync(folder, { recursive: true })
-    for (const file of pack.files) {
-        const asset = assets.find((a) => a.guid === file.guid)
-        if (asset === undefined || asset.bytes === null) throw new Error(`the package has no ${file.path}`)
-        const text = asset.bytes.toString("utf8"), target = path.join(folder, ...file.path.split("/"))
-        const had = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : null
-        if (had !== null && had !== text && had !== before.get(file.guid)) { kept.push(target); continue }
-        fs.mkdirSync(path.dirname(target), { recursive: true })
-        fs.writeFileSync(target, text)
-    }
+    const kept = putFiles(folder, pack.files.map((file) => ({ to: file.path, bytes: sourceOf(assets, file), was: was(file.guid) })))
     // The header OneJS's Packs tab reads to tell whether this copy is current (PackTypeGenerator.cs).
     if (kept.length === 0) fs.writeFileSync(path.join(folder, `${pack.slug}.d.ts`), `// Auto-generated by OneJS Pack: ${pack.slug}\n// Version: ${pack.version}\n\nexport {};\n`)
-    return { folder, kept }
+    return { folder, kept: kept.map((name) => path.join(folder, ...name.split("/"))) }
 }
 
 /** A working login's token, or null after printing what the person has to do. */
-async function loggedIn(site, project, { hasInvoice, print, say }) {
-    const login = loginFor(site, project)
+async function loggedIn(site, spare, { hasInvoice, print, say }) {
+    const login = loginFor(site, spare)
     if (login?.token) return login.token
     const show = (pending) => {
         print(`Give this link to the person: ${pending.url}`)
@@ -200,7 +186,7 @@ async function loggedIn(site, project, { hasInvoice, print, say }) {
     if (login?.pending && login.pending.until > Date.now()) {
         const polled = await ask(site, "/login/poll", { method: "POST", body: { poll: login.pending.poll } })
         if (polled.status === 200) {
-            saveLogin(site, project, { token: polled.body.token, handle: polled.body.handle })
+            saveLogin(site, spare, { token: polled.body.token, handle: polled.body.handle })
             say(`logged in to ${new URL(site).host} as ${polled.body.handle}`)
             return polled.body.token
         }
@@ -210,7 +196,7 @@ async function loggedIn(site, project, { hasInvoice, print, say }) {
             return null
         }
         if (polled.status !== 410) {
-            forgetLogin(site, project)
+            forgetLogin(site, spare)
             throw refusal(polled)
         }
         say("that link expired; here is a new one")
@@ -218,7 +204,7 @@ async function loggedIn(site, project, { hasInvoice, print, say }) {
     const started = await ask(site, "/login", { method: "POST", body: { device: deviceName(), invoice: hasInvoice } })
     if (started.status !== 200) throw refusal(started)
     const pending = { code: started.body.code, url: started.body.url, poll: started.body.poll, until: Date.now() + started.body.expiresIn * 1000 }
-    saveLogin(site, project, { pending })
+    saveLogin(site, spare, { pending })
     show(pending)
     return null
 }
@@ -239,22 +225,23 @@ async function download(site, link) {
 }
 
 /** `ojplay theme add <theme>`. Answers the exit code. */
-export async function addTheme(slug, { cwd = process.cwd(), invoice, app: wantedApp, site: wantedSite, say = console.error, print = console.log } = {}) {
+export async function addTheme(slug, { cwd = process.cwd(), invoice, app: wantedApp, demo = false, site: wantedSite, say = console.error, print = console.log } = {}) {
     const site = themesSite(wantedSite)
     const project = unityProjectOf(cwd)
-    if (project === null) throw new Error("This is not a Unity project. Run it in the project's folder, the one with Assets in it")
+    if (project === null) checkCart(cwd, slug, { demo, app: wantedApp })
+    const spare = spareHome(project, cwd)
     const { themes } = (await ask(site, "")).body
     const theme = themes?.find((t) => t.slug === slug)
     if (theme === undefined) throw new Error(`${slug === undefined ? "Which theme" : `There is no theme called ${slug}`}? The themes are ${(themes ?? []).map((t) => t.slug).join(", ")}`)
-    const app = appFor(project, wantedApp, cwd)
+    const app = project === null ? null : appFor(project, wantedApp, cwd)
 
-    const token = await loggedIn(site, project, { hasInvoice: invoice !== undefined, print, say })
+    const token = await loggedIn(site, spare, { hasInvoice: invoice !== undefined, print, say })
     if (token === null) return NEEDS_PERSON
     const call = (pathname, body) => ask(site, pathname, { method: "POST", body, token })
     const endedLogin = () => {
-        forgetLogin(site, project)
+        forgetLogin(site, spare)
         say("this machine's login has ended")
-        return addTheme(slug, { cwd, invoice, app: wantedApp, site: wantedSite, say, print })
+        return addTheme(slug, { cwd, invoice, app: wantedApp, demo, site: wantedSite, say, print })
     }
 
     let link = await call(`/${slug}/link`)
@@ -277,10 +264,15 @@ export async function addTheme(slug, { cwd = process.cwd(), invoice, app: wanted
     const assets = readPackage(await download(site, link.body))
     const pack = packOf(assets)
     if (pack === null) throw new Error("the package has no theme in it")
-    const before = sourcesBefore(project, pack)
-    const { files, changed } = install(project, assets)
-    const packAsset = files.get(assets.find((a) => a.path === pack.asset).guid)
-    say(`${theme.name} ${link.body.version} is in ${path.posix.dirname(packAsset)}${changed > 0 ? ` (${changed} files updated)` : ""}`)
+    if (demo && !hasDemo(assets, pack)) throw new Error(`${theme.name} ${link.body.version} has no demo in it. Run this without --demo`)
+    if (project === null) return addToCart(cwd, assets, pack, theme.name, { demo, say, print })
+
+    const { files, before } = install(project, assets)
+    const was = (guid) => (before.has(guid) ? digest(before.get(guid)) : undefined)
+    const whereIs = (at) => files.get(assets.find((a) => a.path === at)?.guid)
+    const shown = (file) => path.relative(project, file).split(path.sep).join("/")
+    say(`${theme.name} ${link.body.version} is in ${path.posix.dirname(whereIs(pack.asset))}${before.size > 0 ? ` (${before.size} files updated)` : ""}`)
+    const guide = whereIs(`${path.posix.dirname(pack.asset)}/${GUIDE}`)
 
     const onejs = oneJSOf(project)
     if (onejs === null) say("this project has no OneJS yet, which the theme needs: https://onejs.com/docs/ai-setup")
@@ -288,28 +280,82 @@ export async function addTheme(slug, { cwd = process.cwd(), invoice, app: wanted
 
     if (app === null) {
         print(`${theme.name} is in the project, which has no OneJS app yet. Once it has one, run this command again to put the theme in it.`)
+        printGuide(guide, print)
         return 0
     }
     const root = path.join(project, app)
-    const { folder, kept } = extract(root, pack, assets, before)
-    say(`its source is in ${path.relative(project, folder).split(path.sep).join("/")}`)
-    for (const file of kept) say(`left as it was, since it has changes of your own: ${path.relative(project, file).split(path.sep).join("/")}`)
+    const { folder, kept } = extract(root, pack, assets, was)
+    say(`its source is in ${shown(folder)}`)
+    // A demo that is there from an earlier run goes along with the theme; only --demo brings one, or a file somebody deleted.
+    const demoFiles = demoInApp(assets, pack).filter((file) => demo || fs.existsSync(path.join(root, ...file.to.split("/"))))
+    if (demoFiles.length > 0) {
+        kept.push(...putFiles(root, demoFiles.map((file) => ({ ...file, was: was(file.guid) }))).map((name) => path.join(root, ...name.split("/"))))
+        say(`its demo is in ${app}/${slug}-demo`)
+    }
+    sayKept(kept.map(shown), say)
     const ui = versionIn(path.join(root, "node_modules", "onejs-ui"))
-    print(`${theme.name} is in ${app}. To use it:`)
+    print(demo ? `${theme.name} is in ${app}, with its demo. To start the demo, in the app's index.tsx:` : `${theme.name} is in ${app}. To use it:`)
     if (ui === null || older(ui, theme.onejsUi)) print(`  npm install onejs-ui@latest      in ${app}`)
-    print(`  import "onejs:themes"`)
-    print(`  import { ThemeProvider } from "onejs-ui"`)
-    print(`  <ThemeProvider theme="${slug}">...</ThemeProvider>      around the app`)
+    if (demo) print(`  import "./${slug}-demo"`)
+    else {
+        print(`  import "onejs:themes"`)
+        print(`  import { ThemeProvider } from "onejs-ui"`)
+        print(`  <ThemeProvider theme="${slug}">...</ThemeProvider>      around the app`)
+    }
+    printGuide(guide, print)
+    return 0
+}
+
+function sayKept(names, say) {
+    for (const name of names) say(`left as it was, since it has changes of your own: ${name}`)
+}
+
+function printGuide(guide, print) {
+    if (guide) print(`How to build with it, and its demo's code explained: ${guide}`)
+}
+
+/** Throws unless the theme can go in this folder: a cart, or with --demo an empty folder, or the cart an earlier --demo made there. */
+function checkCart(root, slug, { demo, app }) {
+    if (app !== undefined) throw new Error("--app names a OneJS app in a Unity project, and this is not a Unity project")
+    const empty = !fs.existsSync(root) || fs.readdirSync(root).every((name) => name.startsWith("."))
+    const isCart = fs.existsSync(path.join(root, "oj.json"))
+    if (demo && !empty && !(isCart && slug !== undefined && cartRecord(root, slug).demo)) throw new Error("This is not a Unity project, and outside one --demo makes a new cart, in an empty folder. Run it in one")
+    if (!demo && !isCart) throw new Error("This is not a Unity project or a cart. Run it in the project's folder, the one with Assets in it, or in the cart's, the one with oj.json")
+}
+
+/** The theme in a cart, or its demo as one. */
+function addToCart(root, assets, pack, name, { demo, say, print }) {
+    const { files, left, count, most } = filesForCart(root, assets, pack, { demo })
+    const { kept, guide } = putInCart(root, assets, pack, files, { demo })
+    if (demo) init(root)
+    else ignoreLocally(root, ".oj\n")
+    say(`${name} ${pack.version} is in this cart: ${pack.files.map((file) => file.path).join(", ")}, and its pictures in art/`)
+    sayKept(kept, say)
+    if (left > 0) say(`left out ${left} pictures that no source file names, since a cart takes ${most} pictures and sounds. Name one in the code and run this again to get it`)
+    if (count > most) say(`this cart now has ${count} pictures and sounds, and the site takes ${most}: remove ${count - most}`)
+    if (demo) {
+        print(`${name}'s demo is a cart in this folder. To play it:`)
+        print(`  ${ANYWHERE} run --headed`)
+    } else {
+        print(`${name} is in this cart. To use it, in the code:`)
+        for (const file of pack.files) print(`  import "./${file.path.replace(/\.tsx?$/, "")}"`)
+        print(`  import { loadFont, loadTexture } from "oj"`)
+        print(`  import { ThemeProvider, setArtLoader } from "onejs-ui"`)
+        print(`  const file = (name: string) => "art/" + name.split("/").pop()`)
+        print(`  setArtLoader({ picture: (name) => loadTexture(file(name)) as any, font: (name) => loadFont(file(name)) as any })`)
+        print(`  <ThemeProvider theme="${pack.slug}">...</ThemeProvider>      around the app`)
+    }
+    printGuide(guide && path.relative(root, guide).split(path.sep).join("/"), print)
     return 0
 }
 
 /** `ojplay theme list`. */
 export async function listThemes({ cwd = process.cwd(), site: wantedSite, say = console.error, print = console.log } = {}) {
-    const site = themesSite(wantedSite), project = unityProjectOf(cwd)
-    const token = loginFor(site, project)?.token
+    const site = themesSite(wantedSite), spare = spareHome(unityProjectOf(cwd), cwd)
+    const token = loginFor(site, spare)?.token
     let answer = await ask(site, "", { token })
     if (answer.status === 401) {
-        forgetLogin(site, project)
+        forgetLogin(site, spare)
         answer = await ask(site, "")
     }
     if (answer.status !== 200) throw refusal(answer)
@@ -321,9 +367,9 @@ export async function listThemes({ cwd = process.cwd(), site: wantedSite, say = 
 
 /** `ojplay theme logout`: the site forgets the login, then this machine does. */
 export async function logoutThemes({ cwd = process.cwd(), site: wantedSite, say = console.error } = {}) {
-    const site = themesSite(wantedSite), project = unityProjectOf(cwd)
-    const token = loginFor(site, project)?.token
-    forgetLogin(site, project)
+    const site = themesSite(wantedSite), spare = spareHome(unityProjectOf(cwd), cwd)
+    const token = loginFor(site, spare)?.token
+    forgetLogin(site, spare)
     if (token !== undefined) {
         try { await ask(site, "/logout", { method: "POST", token }) } catch (error) { say(`${error.message}. The login is gone from this machine; end it on ${site}/account too`); return 1 }
     }

@@ -21,7 +21,7 @@
  *   ojplay login            print a link; once the person presses Allow, this machine can push
  *   ojplay logout           forget that login, here and on the site
  *   ojplay runtime          fetch the container the site serves into the local cache
- *   ojplay theme add <name> put one of OneJS's themes from onejs.com in this Unity project
+ *   ojplay theme add <name> put one of OneJS's themes from onejs.com in this Unity project or cart
  *
  * Every command reads the cart in the current folder, or --root <dir>.
  */
@@ -125,11 +125,13 @@ const HELP = `usage: ${COMMAND} <command> [options]
   runtime               fetch the container into ~/.onejs-play (--runtime <version>)
 
   theme add <theme>     put one of OneJS's themes from onejs.com in the Unity project this folder
-                          is in. Free with OneJS from the Asset Store. The first time, it prints
+                          is in, or in this cart. Free with OneJS from the Asset Store. The first time, it prints
                           a link for the person and exits 4; run it again once they are done
                           --invoice <n>   the Asset Store invoice number, instead of the person
                                           entering it on that page
                           --app <folder>  which OneJS app gets it, when the project has several
+                          --demo          its demo too: in the app, or in an empty folder as a
+                                          cart of its own
   theme list            the themes, and whether this account has them
   theme logout          forget that login, which only gets themes, here and on onejs.com
 
@@ -185,7 +187,7 @@ async function main() {
         throw new Error(`unknown command ${command}${meant(command, COMMANDS, "")}. ${COMMAND} help lists them.`)
     }
     // Here --site is where the themes are, onejs.com's stand-in, and not the carts' site.
-    if (command === "theme") return theme(args, { cwd: path.resolve(flags.root ?? "."), invoice: flags.invoice, app: flags.app, site: flags.site, say, print: (line) => console.log(line) })
+    if (command === "theme") return theme(args, { cwd: path.resolve(flags.root ?? "."), invoice: flags.invoice, app: flags.app, demo: flags.demo, site: flags.site, say, print: (line) => console.log(line) })
     if (flags.site) process.env.OJ_SITE = String(flags.site)
     const root = path.resolve(flags.root ? String(flags.root) : ".")
     const size = flags.window ? String(flags.window).split(",").map(Number) : undefined

@@ -43,6 +43,27 @@ const kawaii = (source = "export const kawaiiTheme = 1\n"): Entry[] => [
     { n: 5, path: `${HOME_PATH}/Resources/button.png`, text: "art" },
 ]
 
+/** The theme with its guide and demo, as Themes/forge/pack.py lays them out. */
+const withDemo = (more: Entry[] = [], game = "game 1\n"): Entry[] => [
+    ...kawaii(),
+    { n: 20, path: `${HOME_PATH}/AGENTS.md`, text: "the guide" },
+    { n: 21, path: `${HOME_PATH}/OFL.txt`, text: "the font licence" },
+    { n: 22, path: `${HOME_PATH}/Resources/Singtaa.KawaiiTheme` },
+    { n: 23, path: `${HOME_PATH}/Resources/Singtaa.KawaiiTheme/window.png`, text: "window" },
+    { n: 30, path: `${HOME_PATH}/Demo~` },
+    { n: 31, path: `${HOME_PATH}/Demo~/kawaii-demo` },
+    { n: 32, path: `${HOME_PATH}/Demo~/kawaii-demo/index.tsx`, text: "in Unity\n" },
+    { n: 33, path: `${HOME_PATH}/Demo~/kawaii-demo/game.ts`, text: game },
+    { n: 34, path: `${HOME_PATH}/Demo~/assets` },
+    { n: 35, path: `${HOME_PATH}/Demo~/assets/kawaii-demo` },
+    { n: 36, path: `${HOME_PATH}/Demo~/assets/kawaii-demo/pop.wav`, text: "\0pop" },
+    { n: 37, path: `${HOME_PATH}/Demo~/ojplay` },
+    { n: 38, path: `${HOME_PATH}/Demo~/ojplay/index.tsx`, text: "on OJPlay\n" },
+    { n: 39, path: `${HOME_PATH}/Demo~/ojplay/oj.json`, text: `{ "name": "kawaii demo" }\n` },
+    { n: 40, path: `${HOME_PATH}/Demo~/ojplay/cover.jpg`, text: "\0cover" },
+    ...more,
+]
+
 let server: Server
 let site = ""
 let dir = ""
@@ -330,6 +351,189 @@ describe("a project that already has the theme", () => {
         await expect(add()).rejects.toThrow("Nothing was changed")
         expect(read(`${HOME_PATH}/Resources/button.png`)).toBe("theirs")
         expect(has(`${HOME_PATH}/Kawaii.asset`)).toBe(false)
+    })
+})
+
+describe("the guide and the demo", () => {
+    it("lands beside the theme with no .meta, is updated by a second run, and the guide is named last", async () => {
+        const at = app()
+        await ready()
+        bytes = pack(withDemo())
+        const first = await add()
+        expect(read(`${HOME_PATH}/Demo~/kawaii-demo/game.ts`)).toBe("game 1\n")
+        expect(has(`${HOME_PATH}/Demo~.meta`) || has(`${HOME_PATH}/Demo~/kawaii-demo/game.ts.meta`)).toBe(false)
+        expect(has(`${HOME_PATH}/AGENTS.md.meta`)).toBe(true)
+        expect(first.text.split("\n").at(-1)).toContain(`${HOME_PATH}/AGENTS.md`)
+        expect(has(`${at}/kawaii-demo`)).toBe(false)
+        // Unity's own import may have written these.
+        write(`${HOME_PATH}/Demo~/kawaii-demo/game.ts.meta`, meta(99))
+        bytes = pack(withDemo([], "game 2\n"))
+        expect((await add()).code).toBe(0)
+        expect(read(`${HOME_PATH}/Demo~/kawaii-demo/game.ts`)).toBe("game 2\n")
+    })
+
+    it("follows a theme that was moved", async () => {
+        app()
+        write("Assets/Art/My Kawaii/Kawaii.asset", "old")
+        write("Assets/Art/My Kawaii/Kawaii.asset.meta", meta(2))
+        write("Assets/Art/My Kawaii.meta", meta(1))
+        await ready()
+        bytes = pack(withDemo())
+        const done = await add({ demo: true })
+        expect(read("Assets/Art/My Kawaii/Demo~/kawaii-demo/game.ts")).toBe("game 1\n")
+        expect(done.text).toContain("Assets/Art/My Kawaii/AGENTS.md")
+        expect(has("Assets/Singtaa")).toBe(false)
+    })
+
+    it("goes in the app with --demo, and only the files nobody changed are updated", async () => {
+        const at = app()
+        await ready()
+        bytes = pack(withDemo())
+        const done = await add({ demo: true })
+        expect(done.text).toContain('import "./kawaii-demo"')
+        expect(done.text).not.toContain("<ThemeProvider")
+        expect(read(`${at}/kawaii-demo/index.tsx`)).toBe("in Unity\n")
+        expect(read(`${at}/assets/kawaii-demo/pop.wav`)).toBe("\0pop")
+        expect(has(`${at}/oj.json`)).toBe(false)
+
+        write(`${at}/kawaii-demo/index.tsx`, "mine\n")
+        fs.rmSync(path.join(project, at, "assets/kawaii-demo/pop.wav"))
+        // Without --demo too, or the next --demo would take the app's old copy for a changed one.
+        bytes = pack(withDemo([], "game 2\n").map((e) => (e.n === 32 ? { ...e, text: "in Unity 2\n" } : e)))
+        const again = await add()
+        expect(read(`${at}/kawaii-demo/game.ts`)).toBe("game 2\n")
+        expect(read(`${at}/kawaii-demo/index.tsx`)).toBe("mine\n")
+        expect(again.text).toContain(`changes of your own: ${at}/kawaii-demo/index.tsx`)
+        expect(has(`${at}/assets/kawaii-demo/pop.wav`)).toBe(false)
+        await add({ demo: true })
+        expect(has(`${at}/assets/kawaii-demo/pop.wav`)).toBe(true)
+    })
+
+    it("changes nothing when the theme has no demo", async () => {
+        app()
+        await ready()
+        await expect(add({ demo: true })).rejects.toThrow("has no demo")
+        expect(has(HOME_PATH)).toBe(false)
+    })
+})
+
+describe("a theme in a cart", () => {
+    let cart = ""
+    const inCart = (at: string) => fs.readFileSync(path.join(cart, at), "utf8")
+    const put = (at: string, text: string) => { fs.mkdirSync(path.dirname(path.join(cart, at)), { recursive: true }); fs.writeFileSync(path.join(cart, at), text) }
+    beforeEach(() => { cart = path.join(dir, "cart"); fs.mkdirSync(cart) })
+
+    it("puts the source at the root and the pictures in art, updates them, and leaves what somebody changed", async () => {
+        put("oj.json", "{}")
+        put("index.tsx", "mine\n")
+        await ready()
+        bytes = pack(withDemo())
+        const done = await add({ cwd: cart })
+        expect(done.code).toBe(0)
+        expect(inCart("kawaiiTheme.ts")).toBe("export const kawaiiTheme = 1\n")
+        expect(inCart("art/window.png")).toBe("window")
+        expect(inCart("art/OFL.txt")).toBe("the font licence")
+        expect(inCart("index.tsx")).toBe("mine\n")
+        expect(fs.existsSync(path.join(cart, "game.ts")) || fs.existsSync(path.join(cart, "Assets"))).toBe(false)
+        expect(done.text).toContain('import "./kawaiiTheme"')
+        expect(done.text).toContain("setArtLoader")
+        expect(done.text.split("\n").at(-1)).toContain(".oj/themes/kawaii/AGENTS.md")
+        expect(inCart(".oj/themes/kawaii/AGENTS.md")).toBe("the guide")
+        expect(inCart(".gitignore")).toContain(".oj")
+
+        put("art/window.png", "my window")
+        // What git makes of it on Windows is no change of anybody's.
+        put("kawaiiTheme.ts", "export const kawaiiTheme = 1\r\n")
+        bytes = pack(withDemo().map((e) => (e.n === 3 ? { ...e, text: "export const kawaiiTheme = 2\n" } : e.n === 23 ? { ...e, text: "new window" } : e)))
+        expect((await add({ cwd: cart })).text).toContain("changes of your own: art/window.png")
+        expect(inCart("kawaiiTheme.ts")).toBe("export const kawaiiTheme = 2\n")
+        expect(inCart("art/window.png")).toBe("my window")
+    })
+
+    it("makes the demo's whole cart in an empty folder, and updates it there", async () => {
+        fs.mkdirSync(path.join(cart, ".git"))
+        await ready()
+        bytes = pack(withDemo())
+        const done = await add({ cwd: cart, demo: true })
+        expect(done.text).toContain("run --headed")
+        expect(inCart("index.tsx")).toBe("on OJPlay\n")
+        expect(inCart("game.ts")).toBe("game 1\n")
+        expect(inCart("files/pop.wav")).toBe("\0pop")
+        expect(inCart("cover.jpg")).toBe("\0cover")
+        expect(JSON.parse(inCart("oj.json")).name).toBe("kawaii demo")
+        expect(JSON.parse(inCart("package.json")).name).toBe("kawaii-demo")
+        put("index.tsx", "mine\n")
+        bytes = pack(withDemo([], "game 2\n"))
+        await add({ cwd: cart, demo: true })
+        expect(inCart("game.ts")).toBe("game 2\n")
+        expect(inCart("index.tsx")).toBe("mine\n")
+    })
+
+    it("asks nobody for anything where it cannot go", async () => {
+        await expect(add({ cwd: cart })).rejects.toThrow("not a Unity project or a cart")
+        await expect(add({ cwd: cart, demo: true, app: "Assets/One" })).rejects.toThrow("--app names")
+        put("oj.json", "{}")
+        await expect(add({ cwd: cart, demo: true })).rejects.toThrow("in an empty folder")
+        expect(seen).toHaveLength(0)
+        await ready()
+        bytes = pack(withDemo([{ n: 50, path: `${HOME_PATH}/Demo~/ojplay/.git/config`, text: "x" }]))
+        await expect(add({ cwd: path.join(dir, "empty"), demo: true })).rejects.toThrow("no app or cart can have")
+        expect(fs.existsSync(path.join(dir, "empty"))).toBe(false)
+    })
+
+    /** `parts` window pictures, and items, a face and signs the theme lists, some of which the code or the kit names. */
+    const big = (parts: number, theme: object = { kitSigns: ["check"], keep: ["button.png"] }) => {
+        const listed = ["item-sword", "item-turnipSeeds", "item-axe", "face-smith", "sign-check", "sign-coin", "sign-moon"]
+        const names = [...listed, ...Array.from({ length: parts }, (_, i) => `part${i}`)]
+        const lines = listed.map((name) => `    ${name.split("-")[1]}: "${name}.png",\n`).join("")
+        return pack([
+            ...withDemo([], `const names = ["sword", "turnip", "coin"]\n`).filter((e) => e.n !== 3 && e.n !== 23),
+            { n: 3, path: `${HOME_PATH}/kawaiiTheme.ts.txt`, text: `items = {\n${lines}}\n` },
+            { n: 60, path: `${HOME_PATH}/theme.json`, text: JSON.stringify(theme) },
+            ...names.map((name, i) => ({ n: 100 + i, path: `${HOME_PATH}/Resources/Singtaa.KawaiiTheme/${name}.png`, text: name })),
+        ])
+    }
+    const pictures = () => fs.readdirSync(path.join(cart, "art")).filter((name) => /^(item|face|sign)-/.test(name)).sort()
+
+    it("leaves out the pictures nothing names when there are more than the site takes, and brings one once it is named", async () => {
+        await ready()
+        bytes = big(194)
+        const done = await add({ cwd: cart, demo: true })
+        expect(done.text).toContain("left out 3 pictures")
+        expect(done.text).not.toContain("remove")
+        expect(pictures()).toEqual(["item-sword.png", "item-turnipSeeds.png", "sign-check.png", "sign-coin.png"])
+        // Only the source of an older version asks for it.
+        expect(fs.existsSync(path.join(cart, "art/button.png"))).toBe(false)
+        expect(inCart("kawaiiTheme.ts")).not.toContain("axe")
+        expect(inCart("kawaiiTheme.ts")).toContain("turnipSeeds")
+        put("shop.ts", `sell("axe")`)
+        await add({ cwd: cart, demo: true })
+        expect(pictures()).toContain("item-axe.png")
+        expect(inCart("kawaiiTheme.ts")).toContain("axe")
+    })
+
+    it("leaves out none when they fit, keeps every sign when the theme does not say which are the kit's, and says when there are still too many", async () => {
+        await ready()
+        bytes = big(190)
+        expect((await add({ cwd: cart, demo: true })).text).not.toContain("left out")
+        expect(pictures()).toHaveLength(7)
+        fs.rmSync(cart, { recursive: true })
+        bytes = big(210, {})
+        const over = await add({ cwd: cart, demo: true })
+        expect(pictures()).toEqual(["item-sword.png", "item-turnipSeeds.png", "sign-check.png", "sign-coin.png", "sign-moon.png"])
+        expect(over.text).toContain("now has 218 pictures and sounds, and the site takes 200: remove 18")
+    })
+
+    it("keeps the login in the cart's .oj when home cannot be written", async () => {
+        put("oj.json", "{}")
+        const blocked = path.join(dir, "blocked")
+        fs.writeFileSync(blocked, "a file, so no folder can be made here")
+        vi.stubEnv("OJ_HOME", blocked)
+        await add({ cwd: cart })
+        expect(inCart(".gitignore")).toContain(".oj")
+        decision = "allow"; unlocked = true
+        expect((await add({ cwd: cart })).code).toBe(0)
+        expect(inCart(".oj/themes.json")).toContain(TOKEN)
     })
 })
 

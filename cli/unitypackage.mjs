@@ -64,6 +64,9 @@ export function guidIn(metaFile) {
     }
 }
 
+/** Whether Unity leaves the file alone: it, or a folder it is in, ends in a tilde. */
+const hidden = (at) => at.split("/").some((part) => part.endsWith("~"))
+
 /** Where the project already keeps each of these GUIDs, as paths from its root. */
 function placesOf(project, guids) {
     const places = new Map()
@@ -86,8 +89,10 @@ function placesOf(project, guids) {
  * Writes the package into the project the way Unity's own import does: an
  * asset whose GUID is already somewhere in Assets is updated there, also when
  * it was moved, and any other goes where the package says. Everything is
- * checked before the first file is written. Answers { files, changed }: where each
- * asset is now, and how many files were there before with other contents.
+ * checked before the first file is written. A file in a tilde folder, which
+ * Unity never looks into, goes beside the rest and gets no .meta. Answers
+ * { files, before }: where each asset is now, and what the files that were
+ * there with other contents held, both by GUID.
  */
 export function install(project, assets) {
     const places = placesOf(project, new Set(assets.map((asset) => asset.guid)))
@@ -98,22 +103,24 @@ export function install(project, assets) {
             // Beside its folder, when that folder was moved.
             const parent = plan.find((done) => done.asset.bytes === null && done.asset.path === path.posix.dirname(asset.path))
             at = parent === undefined ? asset.path : `${parent.at}/${path.posix.basename(asset.path)}`
-            const other = guidIn(path.join(project, `${at}.meta`))
+            const other = hidden(at) ? null : guidIn(path.join(project, `${at}.meta`))
             if (other !== null && asset.bytes !== null) throw new Error(`${at} is a different file in this project. Move or delete it, then run this again. Nothing was changed`)
         }
         plan.push({ asset, at })
     }
-    let changed = 0
+    const before = new Map()
     for (const { asset, at } of plan) {
         const file = path.join(project, at)
         if (asset.bytes === null) fs.mkdirSync(file, { recursive: true })
         else {
             fs.mkdirSync(path.dirname(file), { recursive: true })
-            if (fs.existsSync(file) && !fs.readFileSync(file).equals(asset.bytes)) changed++
+            const had = fs.existsSync(file) ? fs.readFileSync(file) : null
+            if (had !== null && !had.equals(asset.bytes)) before.set(asset.guid, had)
             fs.writeFileSync(file, asset.bytes)
         }
+        if (hidden(at)) continue
         // A folder that is already there under another GUID keeps its own.
         if (asset.bytes !== null || !fs.existsSync(`${file}.meta`)) fs.writeFileSync(`${file}.meta`, asset.meta)
     }
-    return { files: new Map(plan.map(({ asset, at }) => [asset.guid, at])), changed }
+    return { files: new Map(plan.map(({ asset, at }) => [asset.guid, at])), before }
 }
