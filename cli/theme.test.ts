@@ -437,6 +437,8 @@ describe("a theme in a cart", () => {
         expect(fs.existsSync(path.join(cart, "game.ts")) || fs.existsSync(path.join(cart, "Assets"))).toBe(false)
         expect(done.text).toContain('import "./kawaiiTheme"')
         expect(done.text).toContain("setArtLoader")
+        expect(done.text).toContain("push --private")
+        expect(done.text).not.toContain("npm install")
         expect(done.text.split("\n").at(-1)).toContain(".oj/themes/kawaii/AGENTS.md")
         expect(inCart(".oj/themes/kawaii/AGENTS.md")).toBe("the guide")
         expect(inCart(".gitignore")).toContain(".oj")
@@ -453,9 +455,12 @@ describe("a theme in a cart", () => {
     it("makes the demo's whole cart in an empty folder, and updates it there", async () => {
         fs.mkdirSync(path.join(cart, ".git"))
         await ready()
+        minimums = { onejsUi: "0.0.7" }
         bytes = pack(withDemo())
         const done = await add({ cwd: cart, demo: true })
         expect(done.text).toContain("run --headed")
+        expect(done.text).toContain("push --private")
+        expect(JSON.parse(inCart("package.json")).devDependencies).toMatchObject({ "onejs-ui": ">=0.0.7", ojplay: expect.any(String) })
         expect(inCart("index.tsx")).toBe("on OJPlay\n")
         expect(inCart("game.ts")).toBe("game 1\n")
         expect(inCart("files/pop.wav")).toBe("\0pop")

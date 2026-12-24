@@ -265,7 +265,7 @@ export async function addTheme(slug, { cwd = process.cwd(), invoice, app: wanted
     const pack = packOf(assets)
     if (pack === null) throw new Error("the package has no theme in it")
     if (demo && !hasDemo(assets, pack)) throw new Error(`${theme.name} ${link.body.version} has no demo in it. Run this without --demo`)
-    if (project === null) return addToCart(cwd, assets, pack, theme.name, { demo, say, print })
+    if (project === null) return addToCart(cwd, assets, pack, theme, { demo, say, print })
 
     const { files, before } = install(project, assets)
     const was = (guid) => (before.has(guid) ? digest(before.get(guid)) : undefined)
@@ -324,10 +324,11 @@ function checkCart(root, slug, { demo, app }) {
 }
 
 /** The theme in a cart, or its demo as one. */
-function addToCart(root, assets, pack, name, { demo, say, print }) {
+function addToCart(root, assets, pack, { name, onejsUi }, { demo, say, print }) {
     const { files, left, count, most } = filesForCart(root, assets, pack, { demo })
     const { kept, guide } = putInCart(root, assets, pack, files, { demo })
-    if (demo) init(root)
+    // onejs-ui comes with the site's player; a cart installs it for its types.
+    if (demo) init(root, { "onejs-ui": onejsUi ? `>=${onejsUi}` : "latest" })
     else ignoreLocally(root, ".oj\n")
     say(`${name} ${pack.version} is in this cart: ${pack.files.map((file) => file.path).join(", ")}, and its pictures in art/`)
     sayKept(kept, say)
@@ -338,6 +339,8 @@ function addToCart(root, assets, pack, name, { demo, say, print }) {
         print(`  ${ANYWHERE} run --headed`)
     } else {
         print(`${name} is in this cart. To use it, in the code:`)
+        const ui = versionIn(path.join(root, "node_modules", "onejs-ui"))
+        if (fs.existsSync(path.join(root, "package.json")) && (ui === null || older(ui, onejsUi))) print("  npm install --save-dev onejs-ui@latest      for its types")
         for (const file of pack.files) print(`  import "./${file.path.replace(/\.tsx?$/, "")}"`)
         print(`  import { loadFont, loadTexture } from "oj"`)
         print(`  import { ThemeProvider, setArtLoader } from "onejs-ui"`)
@@ -345,6 +348,7 @@ function addToCart(root, assets, pack, name, { demo, say, print }) {
         print(`  setArtLoader({ picture: (name) => loadTexture(file(name)) as any, font: (name) => loadFont(file(name)) as any })`)
         print(`  <ThemeProvider theme="${pack.slug}">...</ThemeProvider>      around the app`)
     }
+    print(`The art is for your own games and not to give away, so keep the cart's repository private: a first push does that with ${ANYWHERE} push --private`)
     printGuide(guide && path.relative(root, guide).split(path.sep).join("/"), print)
     return 0
 }
