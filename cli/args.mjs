@@ -32,6 +32,8 @@ const FLAGS = {
     port: "value",
     sid: "value",
     name: "value",
+    invoice: "value",
+    app: "value",
     major: "optional",
     wait: "optional",
 }

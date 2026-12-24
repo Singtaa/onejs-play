@@ -1,0 +1,377 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createHash } from "node:crypto"
+import { createServer, type Server } from "node:http"
+import { gzipSync } from "node:zlib"
+import fs from "node:fs"
+import path from "node:path"
+import { makeTemp } from "./temp.mjs"
+import { NEEDS_PERSON, addTheme, listThemes, logoutThemes, older, theme } from "./theme.mjs"
+import { readPackage } from "./unitypackage.mjs"
+
+/**
+ * `ojplay theme` against a stand-in for onejs.com's store (Website
+ * src/store/api.ts) and a Unity project made of files, with every home in a
+ * temporary folder so nothing on this machine is touched.
+ */
+
+const TOKEN = "ojt_" + "a".repeat(32)
+const INVOICE = "IN010100000001"
+const guid = (n: number) => n.toString(16).padStart(32, "0")
+const meta = (n: number) => `fileFormatVersion: 2\nguid: ${guid(n)}\n`
+
+type Entry = { n: number | string, path: string, text?: string, type?: string }
+
+/** A .unitypackage, as Tools/theme-pack in the main repo writes one. */
+function pack(entries: Entry[]): Buffer {
+    const file = (name: string, text: string) => {
+        const bytes = Buffer.from(text), header = Buffer.alloc(512)
+        header.write(name, 0); header.write(bytes.length.toString(8).padStart(11, "0") + "\0", 124); header.write("0", 156); header.write("ustar\0", 257)
+        return [header, bytes, Buffer.alloc((512 - bytes.length % 512) % 512)]
+    }
+    return gzipSync(Buffer.concat([...entries.flatMap((e) => {
+        const id = typeof e.n === "number" ? guid(e.n) : e.n
+        return [...(e.text === undefined ? [] : file(`${id}/asset`, e.text)), ...file(`${id}/asset.meta`, `fileFormatVersion: 2\nguid: ${id}\n`), ...file(`${id}/pathname`, e.path)]
+    }), Buffer.alloc(1024)]))
+}
+
+const HOME_PATH = "Assets/Singtaa/Premade/Themes/Kawaii"
+const kawaii = (source = "export const kawaiiTheme = 1\n"): Entry[] => [
+    { n: 1, path: HOME_PATH },
+    { n: 2, path: `${HOME_PATH}/Kawaii.asset`, text: `MonoBehaviour:\n  m_Name: Kawaii\n  _namespace: singtaa\n  _slug: kawaii\n  _version: 1.0.0\n  _files:\n  - path: kawaiiTheme.ts\n    content: {fileID: 4900000, guid: ${guid(3)}, type: 3}\n  _objects: []\n` },
+    { n: 3, path: `${HOME_PATH}/kawaiiTheme.ts.txt`, text: source },
+    { n: 4, path: `${HOME_PATH}/Resources` },
+    { n: 5, path: `${HOME_PATH}/Resources/button.png`, text: "art" },
+]
+
+let server: Server
+let site = ""
+let dir = ""
+let project = ""
+let decision: "pending" | "allow" | "deny" | "gone"
+let unlocked: boolean
+let loginEnded: boolean
+let bytes: Buffer
+let sha256: string | undefined
+let linkTo: string | undefined
+let minimums: { onejs?: string, onejsUi?: string }
+const seen: { path: string, auth?: string, body: any }[] = []
+
+beforeEach(async () => {
+    dir = makeTemp("oj-theme-")
+    project = path.join(dir, "Game")
+    write("ProjectSettings/ProjectVersion.txt", "m_EditorVersion: 6000.5.2f1\n")
+    write("Assets/readme.txt", "")
+    decision = "pending"; unlocked = false; loginEnded = false; bytes = pack(kawaii()); sha256 = undefined; linkTo = undefined; minimums = {}; seen.length = 0
+    server = createServer(async (req, res) => {
+        let text = ""
+        for await (const chunk of req) text += chunk
+        seen.push({ path: req.url!, auth: req.headers.authorization, body: text ? JSON.parse(text) : undefined })
+        const send = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)) }
+        const known = req.headers.authorization === `Bearer ${TOKEN}` && !loginEnded
+        const ended = () => send(401, { error: "This login has ended.", why: "login" })
+        const themes = [{ slug: "kawaii", name: "Kawaii", version: "1.0.0", ...minimums }, { slug: "pixel", name: "Pixel", version: "1.0.0" }]
+        switch (req.url) {
+            case "/api/themes": return req.headers.authorization === undefined ? send(200, { themes }) : known ? send(200, { themes, handle: "mia", unlocked }) : ended()
+            case "/api/themes/login": return send(200, { code: "WDJB-MJHT", url: `${site}/device?code=WDJB-MJHT`, poll: "secret-poll", expiresIn: 600 })
+            case "/api/themes/login/poll":
+                if (decision === "pending") return send(202, { status: "pending" })
+                if (decision === "deny") return send(403, { error: "The person pressed Cancel on the link." })
+                if (decision === "gone") return send(410, { error: "That link has expired." })
+                loginEnded = false
+                return send(200, { token: TOKEN, handle: "mia", expiresAt: 1 })
+            case "/api/themes/logout": return known ? send(200, { ok: true }) : ended()
+            case "/api/themes/redeem":
+                if (!known) return ended()
+                if (JSON.parse(text).invoice !== INVOICE) return send(403, { error: "Unity does not know that invoice number.", why: "invoice" })
+                unlocked = true
+                return send(200, { ok: true })
+            case "/api/themes/kawaii/link":
+                if (!known) return ended()
+                if (!unlocked) return send(403, { error: "This account has not unlocked the themes yet.", why: "locked" })
+                return send(200, { url: linkTo ?? `${site}/file`, version: "1.0.0", sha256: sha256 ?? createHash("sha256").update(bytes).digest("hex") })
+            case "/file": res.writeHead(200); return res.end(bytes)
+            case "/away": res.writeHead(302, { location: `${site}/file` }); return res.end()
+        }
+        send(404, { error: "no such page" })
+    })
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r))
+    site = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+    vi.stubEnv("OJ_THEMES_SITE", site)
+    vi.stubEnv("OJ_HOME", path.join(dir, "home"))
+    vi.stubEnv("OJ_TOKEN", "ojp_" + "c".repeat(32))
+    // A cart login on this machine, which must never go to the themes' site.
+    fs.mkdirSync(path.join(dir, "home"), { recursive: true })
+    fs.writeFileSync(path.join(dir, "home", "token"), "oja_" + "b".repeat(32))
+})
+
+afterEach(() => {
+    for (const { auth } of seen) expect([undefined, `Bearer ${TOKEN}`]).toContain(auth)
+    server.close()
+    vi.unstubAllEnvs()
+    fs.rmSync(dir, { recursive: true, force: true })
+})
+
+function write(at: string, text: string) {
+    const file = path.join(project, at)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, text)
+}
+const read = (at: string) => fs.readFileSync(path.join(project, at), "utf8")
+const has = (at: string) => fs.existsSync(path.join(project, at))
+const app = (at = "Assets/Scenes/Main/App/~") => { write(`${at}/package.json`, "{}"); return at }
+
+/** Runs `theme add`, answering its exit code and everything it printed. */
+async function add(options: Record<string, unknown> = {}, slug: string | undefined = "kawaii") {
+    const lines: string[] = [], keep = (line: string) => { lines.push(line) }
+    const code = await addTheme(slug, { cwd: project, say: keep, print: keep, ...options })
+    expect(lines.join("\n")).not.toContain(INVOICE)
+    expect(lines.join("\n")).not.toContain("secret-poll")
+    return { code, text: lines.join("\n") }
+}
+
+/** Logged in, allowed and unlocked. */
+async function ready() {
+    await add()
+    decision = "allow"
+    unlocked = true
+}
+
+describe("theme add, the first time", () => {
+    it("prints a link and exits 4, prints the same one until Allow, then puts the theme in the project and the app", async () => {
+        const at = app()
+        const first = await add()
+        expect(first.code).toBe(NEEDS_PERSON)
+        expect(first.text).toContain(`${site}/device?code=WDJB-MJHT`)
+        expect(first.text).toContain("invoice number")
+        expect(seen.find((s) => s.path === "/api/themes/login")!.body).toMatchObject({ invoice: false })
+        expect(has(HOME_PATH)).toBe(false)
+
+        const again = await add()
+        expect(again.code).toBe(NEEDS_PERSON)
+        expect(again.text).toContain(`${site}/device?code=WDJB-MJHT`)
+        expect(seen.filter((s) => s.path === "/api/themes/login")).toHaveLength(1)
+
+        decision = "allow"; unlocked = true
+        const done = await add()
+        expect(done.code).toBe(0)
+        expect(read(`${HOME_PATH}/Resources/button.png`)).toBe("art")
+        expect(read(`${HOME_PATH}/Resources/button.png.meta`)).toBe(meta(5))
+        expect(read(`${HOME_PATH}.meta`)).toBe(meta(1))
+        expect(read(`${at}/@packs/@singtaa/kawaii/kawaiiTheme.ts`)).toBe("export const kawaiiTheme = 1\n")
+        expect(read(`${at}/@packs/@singtaa/kawaii/kawaii.d.ts`)).toContain("\n// Version: 1.0.0\n")
+        expect(done.text).toContain('import "onejs:themes"')
+        expect(done.text).toContain('<ThemeProvider theme="kawaii">')
+        expect(done.text).toContain("npm install onejs-ui")
+    })
+
+    it("sends the person to the account page when they allowed it and gave no invoice", async () => {
+        app()
+        await add()
+        decision = "allow"
+        const locked = await add()
+        expect(locked.code).toBe(NEEDS_PERSON)
+        expect(locked.text).toContain(`${site}/account`)
+    })
+
+    it("takes the invoice itself, tells the page so, and uses it once", async () => {
+        app()
+        const first = await add({ invoice: INVOICE })
+        expect(first.text).not.toContain("invoice number there")
+        expect(seen.find((s) => s.path === "/api/themes/login")!.body).toMatchObject({ invoice: true })
+        decision = "allow"
+        expect((await add({ invoice: INVOICE })).code).toBe(0)
+        expect((await add({ invoice: INVOICE })).code).toBe(0)
+        expect(seen.filter((s) => s.path === "/api/themes/redeem")).toHaveLength(1)
+        // Nothing on this machine remembers it.
+        for (const file of fs.readdirSync(path.join(dir, "home"))) expect(fs.readFileSync(path.join(dir, "home", file), "utf8")).not.toContain(INVOICE)
+    })
+
+    it("stops with the site's own words on a wrong invoice and on Cancel, and asks again after an old link", async () => {
+        app()
+        await add()
+        decision = "gone"
+        const renewed = await add()
+        expect(renewed.code).toBe(NEEDS_PERSON)
+        expect(seen.filter((s) => s.path === "/api/themes/login")).toHaveLength(2)
+        decision = "deny"
+        await expect(add()).rejects.toThrow("pressed Cancel")
+        decision = "pending"
+        await add()
+        decision = "allow"
+        await expect(add({ invoice: "IN999999999999" })).rejects.toThrow("does not know that invoice")
+        expect(has(HOME_PATH)).toBe(false)
+    })
+
+    it("starts over by itself when the site has ended the login", async () => {
+        app()
+        await ready()
+        await add()
+        loginEnded = true
+        decision = "pending"
+        const over = await add()
+        expect(over.code).toBe(NEEDS_PERSON)
+        expect(over.text).toContain("/device?code=")
+    })
+
+    it("keeps the login in the project's Library when home cannot be written", async () => {
+        app()
+        const blocked = path.join(dir, "blocked")
+        fs.writeFileSync(blocked, "a file, so no folder can be made here")
+        vi.stubEnv("OJ_HOME", blocked)
+        await ready()
+        expect((await add()).code).toBe(0)
+        expect(read("Library/OneJS/themes.json")).toContain(TOKEN)
+    })
+
+    it("leaves the cart login as it was, and keeps its own in a file of its own", async () => {
+        app()
+        await ready()
+        await add()
+        expect(fs.readFileSync(path.join(dir, "home", "token"), "utf8")).toBe("oja_" + "b".repeat(32))
+        const file = path.join(dir, "home", "themes.json")
+        expect(fs.readFileSync(file, "utf8")).toContain(TOKEN)
+        if (process.platform !== "win32") expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+        await logoutThemes({ cwd: project, say: () => {} })
+        expect(fs.readFileSync(file, "utf8")).not.toContain(TOKEN)
+        expect(seen.at(-1)).toMatchObject({ path: "/api/themes/logout", auth: `Bearer ${TOKEN}` })
+    })
+})
+
+describe("what is checked before anybody is asked for anything", () => {
+    it("refuses outside a Unity project, an unknown theme, and a choice between apps", async () => {
+        await expect(add({ cwd: dir })).rejects.toThrow("not a Unity project")
+        await expect(add({}, "fancy")).rejects.toThrow("The themes are kawaii, pixel")
+        app("Assets/One/~"); app("Assets/Two/~")
+        await expect(add()).rejects.toThrow("--app Assets/Two")
+        await expect(add({ app: "Assets/Three" })).rejects.toThrow("no OneJS app at Assets/Three")
+        expect(seen.some((s) => s.path === "/api/themes/login")).toBe(false)
+    })
+
+    it("takes the app it is told, or the one it is run in", async () => {
+        const one = app("Assets/One/~"), two = app("Assets/Two/~")
+        await add({ app: "Assets/One" })
+        decision = "allow"; unlocked = true
+        expect((await add({ app: "Assets/One" })).code).toBe(0)
+        expect(has(`${one}/@packs/@singtaa/kawaii/kawaiiTheme.ts`)).toBe(true)
+        expect(has(`${two}/@packs`)).toBe(false)
+        expect((await add({ cwd: path.join(project, two) })).code).toBe(0)
+        expect(has(`${two}/@packs/@singtaa/kawaii/kawaiiTheme.ts`)).toBe(true)
+    })
+
+    it("still puts the art in a project with no app or OneJS yet, and says what is missing", async () => {
+        await ready()
+        const done = await add()
+        expect(done.code).toBe(0)
+        expect(done.text).toContain("no OneJS yet")
+        expect(done.text).toContain("no OneJS app yet")
+        expect(has(`${HOME_PATH}/Kawaii.asset`)).toBe(true)
+    })
+
+    it("names what is too old for the theme", async () => {
+        const at = app()
+        write("Packages/com.singtaa.onejs/package.json", JSON.stringify({ name: "com.singtaa.onejs", version: "3.9.22" }))
+        write("Packages/com.singtaa.onejs/Editor/Templates/package.json.txt", "")
+        write(`${at}/node_modules/onejs-ui/package.json`, JSON.stringify({ version: "0.0.6" }))
+        minimums = { onejs: "3.10.0", onejsUi: "0.1.0" }
+        await ready()
+        const old = (await add()).text
+        expect(old).toContain("npm install onejs-ui")
+        expect(old).toContain("needs OneJS 3.10.0 or newer, and this project has 3.9.22")
+        minimums = {}
+        const fine = (await add()).text
+        expect(fine).not.toContain("npm install onejs-ui")
+        expect(fine).not.toContain("or newer")
+        expect([older("3.9.22", "3.10.0"), older("3.10.0", "3.10.0"), older("4.0.0", "3.10.0"), older(null as any, "3.10.0")]).toEqual([true, false, false, false])
+    })
+})
+
+describe("a project that already has the theme", () => {
+    it("updates it where it is, also when it was moved", async () => {
+        app()
+        for (const e of kawaii("old\n")) {
+            const at = e.path.replace(HOME_PATH, "Assets/Art/My Kawaii")
+            if (e.text === undefined) { fs.mkdirSync(path.join(project, at), { recursive: true }) } else write(at, e.text)
+            write(`${at}.meta`, meta(e.n as number))
+        }
+        await ready()
+        expect((await add()).text).toContain("Assets/Art/My Kawaii (1 files updated)")
+        expect(read("Assets/Art/My Kawaii/kawaiiTheme.ts.txt")).toBe("export const kawaiiTheme = 1\n")
+        expect(has("Assets/Singtaa")).toBe(false)
+    })
+
+    it("updates the app's copy, and leaves one somebody changed", async () => {
+        const at = app(), copy = `${at}/@packs/@singtaa/kawaii/kawaiiTheme.ts`
+        await ready()
+        await add()
+        bytes = pack(kawaii("export const kawaiiTheme = 2\n"))
+        await add()
+        expect(read(copy)).toBe("export const kawaiiTheme = 2\n")
+        write(copy, "mine\n")
+        bytes = pack(kawaii("export const kawaiiTheme = 3\n"))
+        expect((await add()).text).toContain("changes of your own")
+        expect(read(copy)).toBe("mine\n")
+        expect(read(`${HOME_PATH}/kawaiiTheme.ts.txt`)).toBe("export const kawaiiTheme = 3\n")
+    })
+
+    it("uses @cartridges in an app from before packs", async () => {
+        const at = app()
+        fs.mkdirSync(path.join(project, at, "@cartridges"))
+        await ready()
+        await add()
+        expect(has(`${at}/@cartridges/@singtaa/kawaii/kawaiiTheme.ts`)).toBe(true)
+        expect(has(`${at}/@packs`)).toBe(false)
+    })
+
+    it("changes nothing when another file is in the way", async () => {
+        app()
+        write(`${HOME_PATH}/Resources/button.png`, "theirs")
+        write(`${HOME_PATH}/Resources/button.png.meta`, meta(99))
+        await ready()
+        await expect(add()).rejects.toThrow("Nothing was changed")
+        expect(read(`${HOME_PATH}/Resources/button.png`)).toBe("theirs")
+        expect(has(`${HOME_PATH}/Kawaii.asset`)).toBe(false)
+    })
+})
+
+describe("a download that is not what it should be", () => {
+    const refused = async (words: string) => {
+        app()
+        await ready()
+        await expect(add()).rejects.toThrow(words)
+        expect(fs.readdirSync(path.join(project, "Assets")).sort()).toEqual(["Scenes", "readme.txt"])
+    }
+    it("is refused when its contents are not the ones the site named", () => { sha256 = "0".repeat(64); return refused("damaged") })
+    it("is refused from another site", () => { linkTo = "https://elsewhere.example/file"; return refused("somewhere else") })
+    it("is refused through a redirect", () => { linkTo = `${site}/away`; return refused("the download stopped") })
+
+    it.each(["../outside.txt", "Assets/../../outside.txt", "/etc/passwd", "C:/outside.txt", "Assets\\..\\outside.txt", "ProjectSettings/x.asset", "Assets//x", "Assets"])("is refused when it names %s", (at) => {
+        expect(() => readPackage(pack([...kawaii(), { n: 9, path: at, text: "x" }]))).toThrow("outside Assets")
+    })
+    it("is refused when it is cut short, empty, or missing a part", () => {
+        expect(() => readPackage(pack([]))).toThrow("holds nothing")
+        expect(() => readPackage(bytes.subarray(0, 100))).toThrow()
+        expect(() => readPackage(gzipSync(Buffer.concat([Buffer.from(guid(1) + "/pathname")], 512)))).toThrow("damaged")
+    })
+})
+
+describe("the rest of the command", () => {
+    it("lists the themes, logged in or not", async () => {
+        const lines: string[] = [], keep = (l: string) => { lines.push(l) }
+        expect(await listThemes({ cwd: project, say: keep, print: keep })).toBe(0)
+        expect(lines[0]).toContain("kawaii")
+        await ready()
+        await add()
+        await listThemes({ cwd: project, say: keep, print: keep })
+        expect(lines.at(-1)).toContain("mia has them all")
+    })
+
+    it("refuses what it does not know", async () => {
+        await expect(theme(["install", "kawaii"], {})).rejects.toThrow("add <theme>, list or logout, not install")
+        await expect(theme(["add", "kawaii", "pixel"], {})).rejects.toThrow("one theme at a time")
+    })
+
+    it("says so when the site is not there", async () => {
+        server.close(); server.closeAllConnections()
+        await expect(add()).rejects.toThrow("did not answer")
+    })
+})
