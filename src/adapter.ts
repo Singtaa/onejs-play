@@ -261,8 +261,10 @@ export function createDomInputAdapter(sink: InputSink, options: DomInputOptions 
         ? () => view.matchMedia("(pointer: coarse)")?.matches === true ? "touch" : "mouse"
         : null)
 
-    // The share sheet and the clipboard, called by share.ts in the frame of a press.
     const nav = view.navigator
+    sink.setGamepads(typeof nav?.getGamepads === "function" ? () => nav.getGamepads() : null)
+
+    // The share sheet and the clipboard, called by share.ts in the frame of a press.
     setShareBrowser({
         share: typeof nav?.share === "function" ? (data: ShareData) => nav.share(data) : null,
         canShare: typeof nav?.canShare === "function" ? (data: ShareData) => nav.canShare(data) : null,
@@ -288,6 +290,7 @@ export function createDomInputAdapter(sink: InputSink, options: DomInputOptions 
         }
         sink.setPointerLock(null)
         sink.setPointerGuess(null)
+        sink.setGamepads(null)
         setShareBrowser(null)
     }
 }
