@@ -296,6 +296,8 @@ describe("what is checked before anybody is asked for anything", () => {
         expect(done.text).toContain("Unity has not fetched this project's OneJS yet")
         expect(done.text).not.toContain("no OneJS yet")
         expect(done.text).toContain("The theme draws onejs-ui's controls")
+        expect(done.text).toContain("ScrollArea in place of ScrollView")
+        expect(done.text).toContain("Packs list needs nothing")
         write("Packages/manifest.json", JSON.stringify({ dependencies: { "com.unity.ugui": "2.0.0" } }))
         expect((await add()).text).toContain("no OneJS yet")
     })
