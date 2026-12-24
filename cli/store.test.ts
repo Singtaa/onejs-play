@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import { cached, formatPointer, isStored, parsePointer, prePush, setupStore, storeKey, STORE_MIN_BYTES, UNSTORE_STEP } from "./store.mjs"
+import { fetchStored, cached, formatPointer, isStored, parsePointer, prePush, setupStore, storeKey, STORE_MIN_BYTES, UNSTORE_STEP } from "./store.mjs"
 import { makeTemp } from "./temp.mjs"
 
 /**
@@ -31,7 +31,7 @@ const STAND_IN = `
 const http = require("node:http")
 const SID = ${JSON.stringify(SID)}
 const held = new Map(), seen = []
-let refuse = null, site = "", open = 0, most = 0
+let refuse = null, priv = false, away = false, site = "", open = 0, most = 0
 const key = (oid, name) => { const b = name.slice(name.lastIndexOf("/") + 1); const d = b.lastIndexOf("."); return d <= 0 ? oid : oid + b.slice(d).toLowerCase() }
 const server = http.createServer((req, res) => {
     const parts = []
@@ -42,16 +42,18 @@ const server = http.createServer((req, res) => {
         if (req.url === "/_seen") return res.end(JSON.stringify(seen))
         if (req.url === "/_most") return res.end(String(most))
         if (req.url === "/_refuse") { refuse = data.toString(); return res.end() }
+        if (req.url === "/_private") { priv = true; return res.end() }
+        if (req.url === "/_away") { away = true; return res.end() }
         if (req.url.startsWith("/_hold/")) { held.set(req.url.slice(7), data); return res.end() }
         if (req.url.startsWith("/_held/")) return res.end(held.get(req.url.slice(7)) ?? "")
-        seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: data.toString("utf8").slice(0, 2000) })
+        seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, store: req.headers["x-store"], body: data.toString("utf8").slice(0, 2000) })
         if (req.url === lfs + "/objects/batch") {
             const { operation, objects } = JSON.parse(data.toString())
             res.setHeader("content-type", "application/vnd.git-lfs+json")
             return res.end(JSON.stringify({ objects: objects.map((o) => {
                 const k = key(o.oid, o.name)
                 if (refuse !== null) return { ...o, error: { code: 422, message: refuse } }
-                if (operation === "download") return { ...o, actions: { download: { href: site + "/store/" + k } } }
+                if (operation === "download") return { ...o, actions: { download: { href: (away ? site.replace("127.0.0.1", "localhost") : site) + "/store/" + k, header: { "x-store": "said" } } } }
                 if (held.has(k)) return o
                 return { ...o, actions: { upload: { href: site + "/store/" + k, header: { "x-amz-checksum-sha256": "x" } }, verify: { href: site + lfs + "/verify" } } }
             }) }))
@@ -59,6 +61,7 @@ const server = http.createServer((req, res) => {
         const stored = /^\\/store\\/(.+)$/.exec(req.url)
         if (stored && req.method === "PUT") { held.set(stored[1], data); return res.end() }
         if (stored && req.method === "GET") {
+            if (priv && !req.headers.authorization) { res.statusCode = 401; return res.end() }
             // Held for a moment, so that requests made at once are seen at once.
             most = Math.max(most, ++open)
             return setTimeout(() => { open--; const b = held.get(stored[1]); res.statusCode = b ? 200 : 404; res.end(b ?? "") }, 50)
@@ -93,7 +96,7 @@ server.listen(0, "127.0.0.1", () => { site = "http://127.0.0.1:" + server.addres
 `
 
 const control = async (p: string, data?: Buffer | string) => fetch(`${site}${p}`, { method: data === undefined ? "GET" : "POST", body: data })
-const seen = async (): Promise<Array<{ method: string, url: string, auth?: string, body: string }>> => (await control("/_seen")).json()
+const seen = async (): Promise<Array<{ method: string, url: string, auth?: string, store?: string, body: string }>> => (await control("/_seen")).json()
 const held = async (k: string) => Buffer.from(await (await control(`/_held/${k}`)).arrayBuffer())
 
 beforeEach(async () => {
@@ -205,6 +208,32 @@ describe("git with ojplay as its filter", () => {
         expect(log.filter((r) => r.url.endsWith("/objects/batch"))).toHaveLength(1)
         expect(log.filter((r) => r.method === "GET")).toHaveLength(30)
         expect(await (await control("/_most")).text()).toBe("8")
+    })
+})
+
+describe("where the token goes on a fetch", () => {
+    const fetchOne = async () => {
+        const root = cart()
+        const big = randomBytes(STORE_MIN_BYTES)
+        git(root, "remote", "add", "origin", `${site}/c/${SID}.git`)
+        await control(`/_hold/${storeKey(sha(big), "ship.glb")}`, big)
+        const failed = await fetchStored(root, [{ sha256: sha(big), size: big.length, name: "ship.glb" }])
+        return { failed, get: (await seen()).find((r) => r.method === "GET")! }
+    }
+
+    it("is the site itself, which serves a private cart's files only with it", async () => {
+        await control("/_private", "")
+        const { failed, get } = await fetchOne()
+        expect([...failed]).toEqual([])
+        expect(get).toMatchObject({ auth: `Bearer ${process.env.OJ_TOKEN}`, store: "said" })
+    })
+
+    it("is never another host, whose address the site handed out", async () => {
+        await control("/_away", "")
+        const { failed, get } = await fetchOne()
+        expect([...failed]).toEqual([])
+        expect(get.auth).toBeUndefined()
+        expect(get.store).toBe("said")
     })
 })
 

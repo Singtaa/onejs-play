@@ -236,6 +236,16 @@ export function lfsEndpoint(url) {
     return `${url.replace(/\/$/, "")}/info/lfs`
 }
 
+/**
+ * The headers for the transfer the site's `action` names: the ones it asks
+ * for, and the token only when the bytes are the site's own to move, as a
+ * private cart's are where no bucket signs for them. A signed URL carries its own.
+ */
+function transferHeaders(action, endpoint, bearer) {
+    const sameSite = new URL(action.href).origin === new URL(endpoint).origin
+    return { ...action.header, ...(sameSite && bearer ? { authorization: `Bearer ${bearer}` } : {}) }
+}
+
 async function lfsBatch(endpoint, operation, objects, bearer) {
     const response = await fetch(`${endpoint}/objects/batch`, {
         method: "POST",
@@ -278,7 +288,7 @@ export async function fetchStored(cwd, files) {
                 if (answer?.error) throw new Error(answer.error.message)
                 if (endpoint !== null && !answer?.actions?.download) throw new Error("the site did not say where it is")
                 const href = answer?.actions.download.href ?? `${STORE_ORIGIN}/${storeKey(sha256, name)}`
-                const response = await fetch(href)
+                const response = await fetch(href, answer ? { headers: transferHeaders(answer.actions.download, endpoint, bearer) } : {})
                 if (!response.ok) throw new Error(`${response.status} from ${new URL(href).host}`)
                 const data = Buffer.from(await response.arrayBuffer())
                 if (data.byteLength !== size || sha256Of(data) !== sha256) throw new Error("the bytes that came back are not the file the pointer names")
@@ -544,11 +554,9 @@ export async function sendStored(cwd, endpoint, files, { bearer, say }) {
 async function sendOne(cwd, endpoint, answer, file, bearer) {
     const data = readCached(answer.oid, answer.size) ?? fromWorkingTree(cwd, file)
     if (data === null) throw new Error(`its bytes are not in ${storeDir()} or the working folder. Check out the commit that added it and run ${COMMAND} push again.`)
-    // Credentials go only to the site itself, as git-lfs sends them: a presigned URL carries its own.
-    const sameSite = new URL(answer.actions.upload.href).origin === new URL(endpoint).origin
     const put = await fetch(answer.actions.upload.href, {
         method: "PUT",
-        headers: { ...answer.actions.upload.header, ...(sameSite && bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+        headers: transferHeaders(answer.actions.upload, endpoint, bearer),
         body: data,
     })
     // 412: the store already had these bytes under this name, which is what was wanted.
