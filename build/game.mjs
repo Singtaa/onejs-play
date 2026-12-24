@@ -318,7 +318,11 @@ export async function buildGame(esbuild, files, entry, options = {}) {
     // The uss-modules and tailwind plugins read files through this seam rather
     // than node:fs, which is what lets them run with no disk at all.
     setFsProvider({
-        existsSync: (p) => fromTree(p) !== undefined,
+        // Never a project's own marker: uss-modules looks for one above a sheet
+        // and names the sheet from there, and a suffix match finds the cart's
+        // oj.json above any of them, which left every sheet its bare file name.
+        // With none it takes the name the resolver below gives.
+        existsSync: (p) => !/(^|\/)(oj|package)\.json$/.test(toPosix(p)) && fromTree(p) !== undefined,
         statSync: (p) => ({ isDirectory: () => false, isFile: () => fromTree(p) !== undefined }),
         mkdirSync: () => {},
         writeFileSync: () => {},
@@ -333,6 +337,16 @@ export async function buildGame(esbuild, files, entry, options = {}) {
             readdir: async () => listing(),
         },
     })
+
+    /**
+     * A file of the tree, for the loader it goes to. A sheet is named, and its
+     * classes hashed, by its key: the whole path from the cart's root, slash
+     * first, so two of one file name stay apart, a used cart's from the cart's
+     * own, and none is named as onejs-ui names its sheets.
+     */
+    const inTree = (key) => key.endsWith(".module.uss")
+        ? { path: key, namespace: "uss-module", pluginData: { absolutePath: key } }
+        : { path: key, namespace: "src" }
 
     const resolver = {
         name: "game-tree",
@@ -372,7 +386,7 @@ export async function buildGame(esbuild, files, entry, options = {}) {
                     if (typeof inside !== "string" || inside === "") return { path: key, namespace: "cart-whole" }
                     const resolved = normalize(`/${key}/${inside}`)
                     for (const candidate of [resolved, `${resolved}.ts`, `${resolved}.tsx`, `${resolved}.js`, `${resolved}.jsx`]) {
-                        if (candidate in tree && candidate.startsWith(`/${key}/`)) return { path: candidate, namespace: "src" }
+                        if (candidate in tree && candidate.startsWith(`/${key}/`)) return inTree(candidate)
                     }
                     return { errors: [{ text: `${cartLabel(key)} has no ${inside}` }] }
                 }
@@ -396,7 +410,7 @@ export async function buildGame(esbuild, files, entry, options = {}) {
                 const inCart = (key) => owner === null ? !key.startsWith("/@") : key.startsWith(`/${owner}/`)
                 for (const candidate of [resolved, `${resolved}.ts`, `${resolved}.tsx`, `${resolved}.js`, `${resolved}.jsx`]) {
                     const key = keyInTree(candidate)
-                    if (key !== undefined && inCart(key)) return { path: key, namespace: "src" }
+                    if (key !== undefined && inCart(key)) return inTree(key)
                 }
                 return { errors: [{ text: `cannot resolve ${args.path}` }] }
             })
@@ -494,7 +508,6 @@ export async function buildGame(esbuild, files, entry, options = {}) {
             // class used in ui/Panel.tsx generated nothing: the bundle carried
             // the className and the stylesheet had no such rule.
             tailwindPlugin({ content: Object.keys(tree) }),
-            ussModulesPlugin({ generateTypes: false }),
             // Before the resolver, whose filter matches everything: esbuild
             // takes the first plugin that claims a path, and a `.sl` file has
             // to reach the loader rather than the tree.
@@ -507,6 +520,8 @@ export async function buildGame(esbuild, files, entry, options = {}) {
                 live: options.liveShaders === true,
             }),
             resolver,
+            // After it: the resolver finds the sheets, this only loads them.
+            ussModulesPlugin({ generateTypes: false }),
         ],
     }).catch((error) => { throw finishErrors(error) })
 
