@@ -33,6 +33,7 @@ const CONTAINER_ONLY = [
     "SHADOWED_GLOBALS",
     "INJECTED_GLOBALS",
     "createContainerInput",
+    "createCartSheets",
 ]
 
 describe("container surface", () => {
