@@ -49,7 +49,6 @@ let dir = ""
 let project = ""
 let decision: "pending" | "allow" | "deny" | "gone"
 let unlocked: boolean
-let owned: string[]
 let loginEnded: boolean
 let bytes: Buffer
 let sha256: string | undefined
@@ -62,7 +61,7 @@ beforeEach(async () => {
     project = path.join(dir, "Game")
     write("ProjectSettings/ProjectVersion.txt", "m_EditorVersion: 6000.5.2f1\n")
     write("Assets/readme.txt", "")
-    decision = "pending"; unlocked = false; loginEnded = false; owned = []; bytes = pack(kawaii()); sha256 = undefined; linkTo = undefined; minimums = {}; seen.length = 0
+    decision = "pending"; unlocked = false; loginEnded = false; bytes = pack(kawaii()); sha256 = undefined; linkTo = undefined; minimums = {}; seen.length = 0
     server = createServer(async (req, res) => {
         let text = ""
         for await (const chunk of req) text += chunk
@@ -72,7 +71,7 @@ beforeEach(async () => {
         const ended = () => send(401, { error: "This login has ended.", why: "login" })
         const themes = [{ slug: "kawaii", name: "Kawaii", version: "1.0.0", ...minimums }, { slug: "pixel", name: "Pixel", version: "1.0.0" }]
         switch (req.url) {
-            case "/api/themes": return req.headers.authorization === undefined ? send(200, { themes }) : known ? send(200, { themes, handle: "mia", owned }) : ended()
+            case "/api/themes": return req.headers.authorization === undefined ? send(200, { themes }) : known ? send(200, { themes, handle: "mia", unlocked }) : ended()
             case "/api/themes/login": return send(200, { code: "WDJB-MJHT", url: `${site}/device?code=WDJB-MJHT`, poll: "secret-poll", expiresIn: 600 })
             case "/api/themes/login/poll":
                 if (decision === "pending") return send(202, { status: "pending" })
@@ -88,7 +87,7 @@ beforeEach(async () => {
                 return send(200, { ok: true })
             case "/api/themes/kawaii/link":
                 if (!known) return ended()
-                if (!unlocked) return send(403, { error: "This account does not have Kawaii yet.", why: "locked", link: `${site}/themes/kawaii/buy`, todo: "They can buy it there ($19)." })
+                if (!unlocked) return send(403, { error: "This account has not unlocked the themes yet.", why: "locked" })
                 return send(200, { url: linkTo ?? `${site}/file`, version: "1.0.0", sha256: sha256 ?? createHash("sha256").update(bytes).digest("hex") })
             case "/file": res.writeHead(200); return res.end(bytes)
             case "/away": res.writeHead(302, { location: `${site}/file` }); return res.end()
@@ -165,14 +164,13 @@ describe("theme add, the first time", () => {
         expect(done.text).toContain("npm install onejs-ui")
     })
 
-    it("sends the person where the site says when they allowed it and have no theme yet", async () => {
+    it("sends the person to the account page when they allowed it and gave no invoice", async () => {
         app()
         await add()
         decision = "allow"
         const locked = await add()
         expect(locked.code).toBe(NEEDS_PERSON)
-        expect(locked.text).toContain(`${site}/themes/kawaii/buy`)
-        expect(locked.text).toContain("They can buy it there ($19). Then run the same command again.")
+        expect(locked.text).toContain(`${site}/account`)
     })
 
     it("takes the invoice itself, tells the page so, and uses it once", async () => {
@@ -363,11 +361,8 @@ describe("the rest of the command", () => {
         expect(lines[0]).toContain("kawaii")
         await ready()
         await add()
-        for (const [has, said] of [[[], "none of them yet"], [["pixel"], "pixel"], [["kawaii", "pixel"], "them all"]] as const) {
-            owned = [...has]
-            await listThemes({ cwd: project, say: keep, print: keep })
-            expect(lines.at(-1)).toBe(`mia has ${said}`)
-        }
+        await listThemes({ cwd: project, say: keep, print: keep })
+        expect(lines.at(-1)).toContain("mia has them all")
     })
 
     it("refuses what it does not know", async () => {
