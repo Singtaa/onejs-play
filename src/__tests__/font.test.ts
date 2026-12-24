@@ -11,7 +11,7 @@ vi.mock("onejs-unity/assets", () => ({
     loadImageAsync: async (url: string) => ({ url }),
     loadTextAsync: async () => "",
 }))
-vi.mock("../models", () => ({ loadModel: async () => ({}), forgetModel: async () => {} }))
+vi.mock("../models", () => ({ loadModel: async () => ({}), forgetModel: async () => true, loadedPackNames: () => [] }))
 
 const { setAssetBase, setAssetMap, loadFont, builtFont } = await import("../asset")
 const { preload, unload } = await import("../preload")

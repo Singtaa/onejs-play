@@ -1668,7 +1668,7 @@ export async function loadModelPack(name: string, options: ModelPackOptions<stri
         return known.assets
     }
     const born = generation
-    const assets = (async () => {
+    const read = async (): Promise<object> => {
         const bytes = await loadAssetBytes(name)
         if (await sha256(bytes, b) !== sha) throw new Error(`${what}: SHA-256 does not match the downloaded pack`)
         if (born !== generation) throw new Error(`${what}: the scene went away while the pack was loading`)
@@ -1699,11 +1699,11 @@ export async function loadModelPack(name: string, options: ModelPackOptions<stri
             if (lease) b.UnloadModelPackTextures(lease)
             throw e
         }
-    })()
-    const entry: PackLoad = { names: new Set([name]), directory, textures, assets, asks: 1, free: null }
+    }
+    const entry: PackLoad = { names: new Set([name]), directory, textures, assets: read(), asks: 1, free: null }
     packLoads.set(sha, entry)
-    assets.catch(() => { if (packLoads.get(sha) === entry) packLoads.delete(sha) })
-    return assets
+    entry.assets.catch(() => { if (packLoads.get(sha) === entry) packLoads.delete(sha) })
+    return entry.assets
 }
 
 /** The names of the packs loaded or loading now, for unload to open a folder against. */
