@@ -948,7 +948,7 @@ ojplay status          # main's build, why the tip differs, and each cart with w
 ojplay list            # every cart on the account, a repo's carts each on a line
 ojplay login           # print a play.onejs.com link; after Allow there, this machine can push
 ojplay logout          # forget that login, here and on the site
-ojplay theme add kawaii --invoice IN...  # one of OneJS's themes from onejs.com, into this Unity project or cart, with the Asset Store invoice number of OneJS, needed once on a machine (--link prints a link to enter it on instead). A cart gets one only when play.onejs.com's engine can run it
+ojplay theme add kawaii --invoice IN...  # one of OneJS's themes from onejs.com, into this Unity project or cart, with the Asset Store invoice number of OneJS, needed once on a machine. A cart gets one only when play.onejs.com's engine can run it
 ojplay theme add kawaii --demo  # its demo too: in the app, or in an empty folder as a cart of its own
 ojplay push            # push the branch you are on: every cart following it moves, a branch with none gets an Unlisted one; exit 1 if the tip did not build or nothing was committed
 ojplay push --unlisted # a cart's first push: its first cart Unlisted rather than Public

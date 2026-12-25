@@ -187,7 +187,7 @@ function extract(app, pack, assets, was) {
 
 /** --link is left out: an agent told of it here ran that by itself and never asked for the number. */
 function askForInvoice(print) {
-    print("Ask the person for the invoice number of their OneJS purchase on the Asset Store, and wait for the answer. It starts with IN and is in the receipt Unity emailed.")
+    print("Ask the person for the invoice number of their OneJS purchase on the Asset Store, and wait for the answer. It starts with IN and is in the receipt Unity emailed. It is not a password: onejs.com only checks it with Unity.")
     print("Then run the same command again with --invoice <number>. It's needed once on this machine.")
 }
 
@@ -325,8 +325,8 @@ export async function addTheme(slug, { cwd = process.cwd(), invoice, link: byLin
     if (demo) print(`  import "./${slug}-demo"`)
     else {
         print(`  import "onejs:themes"`)
-        print(`  import { ThemeProvider } from "onejs-ui"`)
-        print(`  <ThemeProvider theme="${slug}">...</ThemeProvider>      around the app`)
+        print(`  import { GameScreen, ThemeProvider } from "onejs-ui"`)
+        printAround(slug, print)
         print("The theme draws onejs-ui's controls. Use those in place of onejs-react's, ScrollArea in place of ScrollView, and the theme's colors in place of fixed ones.")
         print("The JSRunner's Packs list needs nothing: that is for a package imported by hand.")
     }
@@ -336,6 +336,12 @@ export async function addTheme(slug, { cwd = process.cwd(), invoice, link: byLin
 
 function sayKept(names, say) {
     for (const name of names) say(`left as it was, since it has changes of your own: ${name}`)
+}
+
+/** GameScreen is named because an app without it builds and type checks, then draws nothing. */
+function printAround(slug, print) {
+    print(`  <ThemeProvider theme="${slug}"><GameScreen fit>...</GameScreen></ThemeProvider>      around the app`)
+    print("Keep both: without GameScreen, ScrollArea, Window and others stop with an error and nothing is drawn.")
 }
 
 function printGuide(guide, print) {
@@ -382,10 +388,10 @@ function addToCart(root, assets, pack, { name, onejsUi }, { demo, say, print }) 
         if (fs.existsSync(path.join(root, "package.json")) && (ui === null || older(ui, onejsUi))) print("  npm install --save-dev onejs-ui@latest      for its types")
         for (const file of pack.files) print(`  import "./${file.path.replace(/\.tsx?$/, "")}"`)
         print(`  import { loadFont, loadTexture } from "oj"`)
-        print(`  import { ThemeProvider, setArtLoader } from "onejs-ui"`)
+        print(`  import { GameScreen, ThemeProvider, setArtLoader } from "onejs-ui"`)
         print(`  const file = (name: string) => "art/" + name.split("/").pop()`)
         print(`  setArtLoader({ picture: (name) => loadTexture(file(name)) as any, font: (name) => loadFont(file(name)) as any })`)
-        print(`  <ThemeProvider theme="${pack.slug}">...</ThemeProvider>      around the app`)
+        printAround(pack.slug, print)
     }
     print(`The art is for your own games and not to give away, so keep the cart's repository private: a first push does that with ${ANYWHERE} push --private`)
     printGuide(guide && path.relative(root, guide).split(path.sep).join("/"), print)

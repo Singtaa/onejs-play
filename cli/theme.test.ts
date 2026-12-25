@@ -180,7 +180,8 @@ describe("theme add, the first time", () => {
         expect(read(`${at}/@packs/@singtaa/kawaii/kawaiiTheme.ts`)).toBe("export const kawaiiTheme = 1\n")
         expect(read(`${at}/@packs/@singtaa/kawaii/kawaii.d.ts`)).toContain("\n// Version: 1.0.0\n")
         expect(done.text).toContain('import "onejs:themes"')
-        expect(done.text).toContain('<ThemeProvider theme="kawaii">')
+        expect(done.text).toContain('<ThemeProvider theme="kawaii"><GameScreen fit>...</GameScreen></ThemeProvider>')
+        expect(done.text).toContain("without GameScreen")
         expect(done.text).toContain("npm install onejs-ui")
     })
 
@@ -457,6 +458,7 @@ describe("a theme in a cart", () => {
         expect(fs.existsSync(path.join(cart, "game.ts")) || fs.existsSync(path.join(cart, "Assets"))).toBe(false)
         expect(done.text).toContain('import "./kawaiiTheme"')
         expect(done.text).toContain("setArtLoader")
+        expect(done.text).toContain("<GameScreen fit>...</GameScreen></ThemeProvider>")
         expect(done.text).toContain("push --private")
         expect(done.text).not.toContain("npm install")
         expect(done.text.split("\n").at(-1)).toContain(".oj/themes/kawaii/AGENTS.md")

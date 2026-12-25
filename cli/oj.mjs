@@ -127,9 +127,7 @@ const HELP = `usage: ${COMMAND} <command> [options]
   theme add <theme>     put one of OneJS's themes from onejs.com in the Unity project this folder
                           is in, or in this cart. Free with OneJS from the Asset Store
                           --invoice <n>   the person's Asset Store invoice number, needed once on
-                                          this machine; without it, it says what to ask, and exits 4
-                          --link          instead of --invoice: prints a link where the person signs
-                                          in and enters the number, and exits 4; then run it again
+                                          this machine: ask them for it, and wait. Without it, exits 4
                           --app <folder>  which OneJS app gets it, when the project has several
                           --demo          its demo too: in the app, or in an empty folder as a
                                           cart of its own
