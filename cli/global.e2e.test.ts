@@ -31,6 +31,8 @@ const WINDOWS = process.platform === "win32"
 const binDir = WINDOWS ? prefix : path.join(prefix, "bin")
 const bin = path.join(binDir, WINDOWS ? `${BIN}.cmd` : BIN)
 const NPM = WINDOWS ? "npm.cmd" : "npm"
+/** A path as a person types it there: that shell cuts an unquoted one at its first space. */
+const typed = (file: string) => WINDOWS ? `"${file}"` : file
 let server: Server
 let origin = ""
 
@@ -54,7 +56,7 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 
 function ojplay(args: string[], cwd: string, extra: Record<string, string> = {}): Promise<{ code: number, out: string }> {
     return new Promise((resolve) => {
-        const child = spawn(bin, args, { cwd, env: env(extra), shell: WINDOWS })
+        const child = spawn(typed(bin), args, { cwd, env: env(extra), shell: WINDOWS })
         let out = ""
         child.stdout.on("data", (d) => { out += d })
         child.stderr.on("data", (d) => { out += d })
@@ -67,10 +69,10 @@ const PORTAL = "a".repeat(40)
 beforeAll(async () => {
     fs.mkdirSync(path.join(work, "home"), { recursive: true })
     fs.writeFileSync(path.join(work, "gitconfig"), "")
-    const packed = spawnSync(NPM, ["pack", "--silent", "--pack-destination", work], { cwd: ROOT, encoding: "utf8", env: env(), shell: WINDOWS })
+    const packed = spawnSync(NPM, ["pack", "--silent", "--pack-destination", typed(work)], { cwd: ROOT, encoding: "utf8", env: env(), shell: WINDOWS })
     expect(packed.status, packed.stderr).toBe(0)
     const tarball = path.join(work, packed.stdout.trim().split("\n").pop()!)
-    const installed = spawnSync(NPM, ["install", "-g", "--no-audit", "--no-fund", tarball], { cwd: work, encoding: "utf8", env: env(), shell: WINDOWS })
+    const installed = spawnSync(NPM, ["install", "-g", "--no-audit", "--no-fund", typed(tarball)], { cwd: work, encoding: "utf8", env: env(), shell: WINDOWS })
     expect(installed.status, installed.stderr).toBe(0)
 
     server = createServer((req, res) => {
