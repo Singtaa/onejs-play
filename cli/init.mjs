@@ -21,8 +21,8 @@ import { CART_COMPILER_OPTIONS, CART_HOST_TYPES } from "../build/cart-types.mjs"
 
 const SCAFFOLD = path.join(import.meta.dirname, "scaffold")
 
-/** Writes what is missing under `root`. Returns one line per file, saying what happened. */
-export function init(root) {
+/** Writes what is missing under `root`. `uses` are packages the cart needs beside the scaffold's. Returns one line per file, saying what happened. */
+export function init(root, uses = {}) {
     const lines = []
     const put = (name, text) => {
         const file = path.join(root, name)
@@ -31,7 +31,7 @@ export function init(root) {
         lines.push(`${name}: written`)
     }
 
-    for (const [name, text] of cartFiles(root)) put(name, text)
+    for (const [name, text] of cartFiles(root, uses)) put(name, text)
     writeHostTypes(root)
 
     lines.push(ignoreLocally(root, cartIgnoreRules()))
@@ -39,9 +39,10 @@ export function init(root) {
 }
 
 /** The files init writes in the cart at `root`, as [name, text]. */
-export function cartFiles(root) {
+export function cartFiles(root, uses = {}) {
     const pkg = JSON.parse(fs.readFileSync(path.join(SCAFFOLD, "package.json"), "utf8"))
     pkg.name = packageName(root)
+    Object.assign(pkg.devDependencies, uses)
     if (!fs.existsSync(path.join(root, "playtest.mjs"))) delete pkg.scripts.test
     return [
         ["package.json", JSON.stringify(pkg, null, 2) + "\n"],

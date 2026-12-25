@@ -22,6 +22,8 @@ const FLAGS = {
     private: "switch",
     unlisted: "switch",
     gpu: "switch",
+    demo: "switch",
+    link: "switch",
     site: "value",
     root: "value",
     window: "value",
@@ -32,6 +34,8 @@ const FLAGS = {
     port: "value",
     sid: "value",
     name: "value",
+    invoice: "value",
+    app: "value",
     major: "optional",
     wait: "optional",
 }

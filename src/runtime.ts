@@ -151,9 +151,9 @@ export interface RuntimeOptions {
     /**
      * Where this game's own files are served from, without a trailing slash.
      *
-     * The container passes its origin plus "/assets". Left out, assetUrl falls
-     * back to OneJS's project convention, which is exactly what an ejected copy
-     * of the same game needs.
+     * The container passes its origin plus "/assets". Left out, the base stays
+     * what the bundle set before it started (`build --unity` compiles one in),
+     * and with none set, assetUrl falls back to OneJS's project convention.
      */
     assetBase?: string
     /**
@@ -250,7 +250,7 @@ export function createRuntime(options: RuntimeOptions): ContainerRuntime {
     if (options.inputSource !== "host") setInputBackend(input.backend)
     // A browser's rule for share() and copy(), so only where the browser feeds input.
     setPressCheck(options.inputSource !== "host" ? () => input.activated() : null)
-    setAssetBase(options.assetBase ?? null)
+    if (options.assetBase !== undefined) setAssetBase(options.assetBase)
     setPlayContext(options.play ?? null)
     setCartIdentity(options.cart ?? null, options.version)
 

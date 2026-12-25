@@ -21,6 +21,7 @@
  *   ojplay login            print a link; once the person presses Allow, this machine can push
  *   ojplay logout           forget that login, here and on the site
  *   ojplay runtime          fetch the container the site serves into the local cache
+ *   ojplay theme add <name> put one of OneJS's themes from onejs.com in this Unity project or cart
  *
  * Every command reads the cart in the current folder, or --root <dir>.
  */
@@ -42,6 +43,7 @@ import { initUnity, npm, undoUnity } from "./unity.mjs"
 import { buildUnity, UsageError } from "./unity-build.mjs"
 import { add, fetchUsed, placeOf, remove, syncTypes, update } from "./carts.mjs"
 import { handOff, updateNotice } from "./global.mjs"
+import { theme } from "./theme.mjs"
 import { BIN, COMMAND, PACKAGE } from "../build/command.mjs"
 import { meant, parse } from "./args.mjs"
 
@@ -122,6 +124,17 @@ const HELP = `usage: ${COMMAND} <command> [options]
   are what git runs for that)
   runtime               fetch the container into ~/.onejs-play (--runtime <version>)
 
+  theme add <theme>     put one of OneJS's themes from onejs.com in the Unity project this folder
+                          is in, or in this cart. Free with OneJS from the Asset Store
+                          --invoice <n>   the person's Asset Store invoice number, needed once on
+                                          this machine: ask them for it, and wait. Without it, exits 4
+                          --app <folder>  which OneJS app gets it, when the project has several
+                          --demo          its demo too: in the app, or in an empty folder as a
+                                          cart of its own
+                          It stops before a cart gets one that play.onejs.com's engine can't run yet
+  theme list            the themes, and whether this account has them
+  theme logout          forget that login, which only gets themes, here and on onejs.com
+
   --root <dir>          the cart folder (default: the current folder)
   --runtime <version>   run against a specific container version
   --site <origin>       the site (default ${siteOrigin()}; also OJ_SITE)
@@ -134,10 +147,13 @@ A flag that copy does not know is refused before it runs, with the update that b
 ${BIN} ${OWN_VERSION}
 `
 
+/** Not about the cart in this folder, so a cart's own older copy never runs it. */
+const OWN_RUNS = ["theme"]
+
 /** What git runs, set up by init (cli/store.mjs); never typed. */
 const GIT_RUNS = ["filter-process", "pre-push"]
 
-const COMMANDS = ["init", "add", "update", "remove", "build", "typecheck", "run", "test", "bake", "list", "status", "push", "new", "clone", "login", "logout", "runtime", "help", ...GIT_RUNS]
+const COMMANDS = ["init", "add", "update", "remove", "build", "typecheck", "run", "test", "bake", "list", "status", "push", "new", "clone", "login", "logout", "runtime", "help", ...OWN_RUNS, ...GIT_RUNS]
 
 const say = (line) => console.error(`[${BIN}] ${line}`)
 
@@ -170,6 +186,8 @@ async function main() {
     if (command !== undefined && !COMMANDS.includes(command)) {
         throw new Error(`unknown command ${command}${meant(command, COMMANDS, "")}. ${COMMAND} help lists them.`)
     }
+    // Here --site is where the themes are, onejs.com's stand-in, and not the carts' site.
+    if (command === "theme") return theme(args, { cwd: path.resolve(flags.root ?? "."), invoice: flags.invoice, link: flags.link, app: flags.app, demo: flags.demo, site: flags.site, say, print: (line) => console.log(line) })
     if (flags.site) process.env.OJ_SITE = String(flags.site)
     const root = path.resolve(flags.root ? String(flags.root) : ".")
     const size = flags.window ? String(flags.window).split(",").map(Number) : undefined
@@ -482,7 +500,7 @@ if (global && process.stderr.isTTY && !process.env.CI && process.env.OJPLAY_NO_U
     process.on("exit", notice.tell)
 }
 // What git runs is never handed off: the cart's own copy may predate it.
-if (!global || GIT_RUNS.includes(process.argv[2]) || !await handOff(startRoot)) main().then((code) => process.exit(code), (error) => {
+if (!global || [...GIT_RUNS, ...OWN_RUNS].includes(process.argv[2]) || !await handOff(startRoot)) main().then((code) => process.exit(code), (error) => {
     console.error(error.lines ? error.lines.join("\n") : `[${BIN}] ${error.message}`)
     process.exit(1)
 })

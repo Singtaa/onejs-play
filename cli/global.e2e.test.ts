@@ -31,6 +31,8 @@ const WINDOWS = process.platform === "win32"
 const binDir = WINDOWS ? prefix : path.join(prefix, "bin")
 const bin = path.join(binDir, WINDOWS ? `${BIN}.cmd` : BIN)
 const NPM = WINDOWS ? "npm.cmd" : "npm"
+/** A path as a person types it there: that shell cuts an unquoted one at its first space. */
+const typed = (file: string) => WINDOWS ? `"${file}"` : file
 let server: Server
 let origin = ""
 
@@ -54,7 +56,7 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 
 function ojplay(args: string[], cwd: string, extra: Record<string, string> = {}): Promise<{ code: number, out: string }> {
     return new Promise((resolve) => {
-        const child = spawn(bin, args, { cwd, env: env(extra), shell: WINDOWS })
+        const child = spawn(typed(bin), args, { cwd, env: env(extra), shell: WINDOWS })
         let out = ""
         child.stdout.on("data", (d) => { out += d })
         child.stderr.on("data", (d) => { out += d })
@@ -67,10 +69,10 @@ const PORTAL = "a".repeat(40)
 beforeAll(async () => {
     fs.mkdirSync(path.join(work, "home"), { recursive: true })
     fs.writeFileSync(path.join(work, "gitconfig"), "")
-    const packed = spawnSync(NPM, ["pack", "--silent", "--pack-destination", work], { cwd: ROOT, encoding: "utf8", env: env(), shell: WINDOWS })
+    const packed = spawnSync(NPM, ["pack", "--silent", "--pack-destination", typed(work)], { cwd: ROOT, encoding: "utf8", env: env(), shell: WINDOWS })
     expect(packed.status, packed.stderr).toBe(0)
     const tarball = path.join(work, packed.stdout.trim().split("\n").pop()!)
-    const installed = spawnSync(NPM, ["install", "-g", "--no-audit", "--no-fund", tarball], { cwd: work, encoding: "utf8", env: env(), shell: WINDOWS })
+    const installed = spawnSync(NPM, ["install", "-g", "--no-audit", "--no-fund", typed(tarball)], { cwd: work, encoding: "utf8", env: env(), shell: WINDOWS })
     expect(installed.status, installed.stderr).toBe(0)
 
     server = createServer((req, res) => {
@@ -134,6 +136,33 @@ describe(`npm install -g ${PACKAGE}`, () => {
         const built = await ojplay(["build"], folder, { OJ_SITE: origin })
         expect(built.code, built.out).toBe(0)
         expect(fs.readFileSync(path.join(folder, ".oj", "bundle.js"), "utf8")).toContain("the portal")
+    }, 60_000)
+
+    // git starts ojplay by the path written into the clone's config and hook, and
+    // here that path has a space in it (temp-with-space.ts).
+    it("is started by git for a stored file and a push, from the folder it is installed in", async () => {
+        const cart = path.join(work, "stored")
+        const origin = path.join(work, "stored.git")
+        fs.mkdirSync(cart)
+        const git = (...args: string[]) => {
+            const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: cart, encoding: "utf8", env: env() })
+            expect(r.status, `git ${args.join(" ")}\n${r.stdout}${r.stderr}`).toBe(0)
+            return r.stdout.trim()
+        }
+        git("init", "-q", "--bare", origin)
+        git("init", "-q", "-b", "main")
+        git("remote", "add", "origin", origin)
+        const made = await ojplay(["init"], cart)
+        expect(made.code, made.out).toBe(0)
+        expect(git("config", "filter.oj.process")).toContain(work.split(path.sep).pop()!)
+        fs.mkdirSync(path.join(cart, "assets"), { recursive: true })
+        fs.writeFileSync(path.join(cart, "assets", "dot.png"), Buffer.from("89504e470d0a1a0a", "hex"))
+        // filter.oj.required: git refuses the file when it cannot start the filter.
+        git("add", "assets/dot.png")
+        git("commit", "-qm", "one")
+        expect(fs.readFileSync(path.join(cart, git("rev-parse", "--git-path", "hooks/pre-push")), "utf8")).toContain(" pre-push ")
+        git("push", "-q", "origin", "main")
+        expect(git("ls-remote", "origin", "main")).toContain(git("rev-parse", "HEAD"))
     }, 60_000)
 
     it("hands off to the cart's own ojplay, from anywhere inside the cart", async () => {

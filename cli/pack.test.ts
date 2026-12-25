@@ -48,6 +48,8 @@ describe("the tarball", () => {
         let seen = 0
         for (const file of files.filter((f) => /\.(m?js|tsx?)$/.test(f))) {
             for (const [, spec] of fs.readFileSync(path.join(ROOT, file), "utf8").matchAll(IMPORT)) {
+                // A line of code the command prints (ojplay theme's): no import holds a ${...}.
+                if (spec.includes("${")) continue
                 seen++
                 if (!landsOn(set, file, spec)) missing.push(`${file} imports ${spec}`)
             }
