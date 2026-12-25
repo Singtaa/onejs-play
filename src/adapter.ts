@@ -65,9 +65,20 @@ import { setShareBrowser, type ShareData } from "./share"
  * field needs it far more than it needs the guard.
  */
 const PREVENT_DEFAULT_CODES: ReadonlySet<string> = new Set([
-    "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+    "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
     "PageUp", "PageDown", "Home", "End",
 ])
+
+/**
+ * Space scrolls too, but from its keypress, and it is the one scrolling key
+ * that types a character. Cancelling its keydown cancels the keypress with it,
+ * and the keypress is where Unity's WebGL text input reads characters, so a
+ * focused TextField dropped every space ("a wolf" read "awolf";
+ * primoeden-three Mac (2), 15 Dec 2026). Cancelling the keypress instead stops
+ * the scroll and still delivers the character (measured in Chrome 159: the
+ * page stayed at 0, and the keypress reached its listeners).
+ */
+const PREVENT_DEFAULT_PRESS_CODES: ReadonlySet<string> = new Set(["Space"])
 
 export interface DomInputOptions {
     /** Element pointer coordinates are measured against. Defaults to the window. */
@@ -156,6 +167,9 @@ export function createDomInputAdapter(sink: InputSink, options: DomInputOptions 
         if (event.key !== "Escape") sink.activate()
     }
     const onKeyUp = (event: any) => { sink.keyUp(event.code) }
+    const onKeyPress = (event: any) => {
+        if (preventDefault && PREVENT_DEFAULT_PRESS_CODES.has(event.code)) event.preventDefault()
+    }
     // A touch drives both paths. UI Toolkit needs the pointer so a tap can press
     // a button, and a game needs the touch so it can tell two fingers apart.
     // Unity does the same: a touch moves the mouse and appears in Input.touches.
@@ -241,6 +255,7 @@ export function createDomInputAdapter(sink: InputSink, options: DomInputOptions 
 
     view.addEventListener("keydown", onKeyDown, capture)
     view.addEventListener("keyup", onKeyUp, capture)
+    view.addEventListener("keypress", onKeyPress, capture)
     view.addEventListener("pointermove", onPointerMove)
     view.addEventListener("pointerdown", onPointerDown)
     // Up on the window, not the target: a drag that ends outside the canvas
@@ -280,6 +295,7 @@ export function createDomInputAdapter(sink: InputSink, options: DomInputOptions 
         letGo()
         view.removeEventListener("keydown", onKeyDown, capture)
         view.removeEventListener("keyup", onKeyUp, capture)
+        view.removeEventListener("keypress", onKeyPress, capture)
         view.removeEventListener("pointermove", onPointerMove)
         view.removeEventListener("pointerdown", onPointerDown)
         view.removeEventListener("pointerup", onPointerUp)
