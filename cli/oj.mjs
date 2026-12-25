@@ -125,10 +125,11 @@ const HELP = `usage: ${COMMAND} <command> [options]
   runtime               fetch the container into ~/.onejs-play (--runtime <version>)
 
   theme add <theme>     put one of OneJS's themes from onejs.com in the Unity project this folder
-                          is in, or in this cart. Free with OneJS from the Asset Store. The first time, it prints
-                          a link for the person and exits 4; run it again once they are done
-                          --invoice <n>   the Asset Store invoice number, instead of the person
-                                          entering it on that page
+                          is in, or in this cart. Free with OneJS from the Asset Store
+                          --invoice <n>   the person's Asset Store invoice number, needed once on
+                                          this machine; without it, it says what to ask, and exits 4
+                          --link          instead of --invoice: prints a link where the person signs
+                                          in and enters the number, and exits 4; then run it again
                           --app <folder>  which OneJS app gets it, when the project has several
                           --demo          its demo too: in the app, or in an empty folder as a
                                           cart of its own
@@ -188,7 +189,7 @@ async function main() {
         throw new Error(`unknown command ${command}${meant(command, COMMANDS, "")}. ${COMMAND} help lists them.`)
     }
     // Here --site is where the themes are, onejs.com's stand-in, and not the carts' site.
-    if (command === "theme") return theme(args, { cwd: path.resolve(flags.root ?? "."), invoice: flags.invoice, app: flags.app, demo: flags.demo, site: flags.site, say, print: (line) => console.log(line) })
+    if (command === "theme") return theme(args, { cwd: path.resolve(flags.root ?? "."), invoice: flags.invoice, link: flags.link, app: flags.app, demo: flags.demo, site: flags.site, say, print: (line) => console.log(line) })
     if (flags.site) process.env.OJ_SITE = String(flags.site)
     const root = path.resolve(flags.root ? String(flags.root) : ".")
     const size = flags.window ? String(flags.window).split(",").map(Number) : undefined

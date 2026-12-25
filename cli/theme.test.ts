@@ -105,11 +105,10 @@ beforeEach(async () => {
                 loginEnded = false
                 return send(200, { token: TOKEN, handle: "mia", expiresAt: 1 })
             case "/api/themes/logout": return known ? send(200, { ok: true }) : ended()
-            case "/api/themes/redeem":
-                if (!known) return ended()
+            case "/api/themes/login/invoice":
                 if (JSON.parse(text).invoice !== INVOICE) return send(403, { error: "Unity does not know that invoice number.", why: "invoice" })
-                unlocked = true
-                return send(200, { ok: true })
+                loginEnded = false; unlocked = true
+                return send(200, { token: TOKEN, expiresAt: 1 })
             case "/api/themes/kawaii/link":
                 if (!known) return ended()
                 if (!unlocked) return send(403, { error: "This account has not unlocked the themes yet.", why: "locked" })
@@ -155,30 +154,23 @@ async function add(options: Record<string, unknown> = {}, slug: string | undefin
     return { code, text: lines.join("\n") }
 }
 
-/** Logged in, allowed and unlocked. */
+/** Logged in, so that the next `add` needs nothing from anybody. */
 async function ready() {
-    await add()
-    decision = "allow"
+    fs.writeFileSync(path.join(dir, "home", "themes.json"), JSON.stringify({ [site]: { token: TOKEN } }))
     unlocked = true
 }
 
 describe("theme add, the first time", () => {
-    it("prints a link and exits 4, prints the same one until Allow, then puts the theme in the project and the app", async () => {
+    it("says what to ask the person and exits 4, then does it all with the invoice number", async () => {
         const at = app()
         const first = await add()
         expect(first.code).toBe(NEEDS_PERSON)
-        expect(first.text).toContain(`${site}/device?code=WDJB-MJHT`)
-        expect(first.text).toContain("invoice number")
-        expect(seen.find((s) => s.path === "/api/themes/login")!.body).toMatchObject({ invoice: false })
+        expect(first.text).toContain("Ask the person for the invoice number")
+        expect(first.text).toContain("--invoice <number>")
+        expect(seen.map((s) => s.path)).toEqual(["/api/themes"])
         expect(has(HOME_PATH)).toBe(false)
 
-        const again = await add()
-        expect(again.code).toBe(NEEDS_PERSON)
-        expect(again.text).toContain(`${site}/device?code=WDJB-MJHT`)
-        expect(seen.filter((s) => s.path === "/api/themes/login")).toHaveLength(1)
-
-        decision = "allow"; unlocked = true
-        const done = await add()
+        const done = await add({ invoice: INVOICE })
         expect(done.code).toBe(0)
         expect(read(`${HOME_PATH}/Resources/button.png`)).toBe("art")
         expect(read(`${HOME_PATH}/Resources/button.png.meta`)).toBe(meta(5))
@@ -190,53 +182,62 @@ describe("theme add, the first time", () => {
         expect(done.text).toContain("npm install onejs-ui")
     })
 
-    it("sends the person to the account page when they allowed it and gave no invoice", async () => {
+    it("sends the number once, names the computer, and never keeps the number", async () => {
         app()
-        await add()
-        decision = "allow"
-        const locked = await add()
-        expect(locked.code).toBe(NEEDS_PERSON)
-        expect(locked.text).toContain(`${site}/account`)
-    })
-
-    it("takes the invoice itself, tells the page so, and uses it once", async () => {
-        app()
-        const first = await add({ invoice: INVOICE })
-        expect(first.text).not.toContain("invoice number there")
-        expect(seen.find((s) => s.path === "/api/themes/login")!.body).toMatchObject({ invoice: true })
-        decision = "allow"
-        expect((await add({ invoice: INVOICE })).code).toBe(0)
-        expect((await add({ invoice: INVOICE })).code).toBe(0)
-        expect(seen.filter((s) => s.path === "/api/themes/redeem")).toHaveLength(1)
-        // Nothing on this machine remembers it.
+        for (const options of [{ invoice: INVOICE }, { invoice: INVOICE }, {}]) expect((await add(options)).code).toBe(0)
+        const logins = seen.filter((s) => s.path === "/api/themes/login/invoice")
+        expect(logins).toHaveLength(1)
+        expect(logins[0].body).toEqual({ invoice: INVOICE, device: expect.stringMatching(/ on /) })
         for (const file of fs.readdirSync(path.join(dir, "home"))) expect(fs.readFileSync(path.join(dir, "home", file), "utf8")).not.toContain(INVOICE)
     })
 
-    it("stops with the site's own words on a wrong invoice and on Cancel, and asks again after an old link", async () => {
+    it("stops with the site's own words on a wrong number, and keeps no login", async () => {
         app()
-        await add()
-        decision = "gone"
-        const renewed = await add()
-        expect(renewed.code).toBe(NEEDS_PERSON)
-        expect(seen.filter((s) => s.path === "/api/themes/login")).toHaveLength(2)
-        decision = "deny"
-        await expect(add()).rejects.toThrow("pressed Cancel")
-        decision = "pending"
-        await add()
-        decision = "allow"
         await expect(add({ invoice: "IN999999999999" })).rejects.toThrow("does not know that invoice")
         expect(has(HOME_PATH)).toBe(false)
+        expect((await add()).code).toBe(NEEDS_PERSON)
     })
 
-    it("starts over by itself when the site has ended the login", async () => {
+    it("asks for the number again when the site has ended the login or the purchase no longer stands", async () => {
         app()
         await ready()
-        await add()
         loginEnded = true
-        decision = "pending"
         const over = await add()
-        expect(over.code).toBe(NEEDS_PERSON)
-        expect(over.text).toContain("/device?code=")
+        expect([over.code, over.text.includes("--invoice <number>")]).toEqual([NEEDS_PERSON, true])
+        expect((await add({ invoice: INVOICE })).code).toBe(0)
+        unlocked = false
+        const locked = await add()
+        expect([locked.code, locked.text.includes("--invoice <number>")]).toEqual([NEEDS_PERSON, true])
+        expect(locked.text).toContain("has not unlocked")
+        expect((await add({ invoice: INVOICE })).code).toBe(0)
+    })
+
+    it("with --link prints a link, the same one until Allow, and a new one once it is old", async () => {
+        app()
+        const link = `${site}/device?code=WDJB-MJHT`
+        for (let i = 0; i < 2; i++) {
+            const waiting = await add({ link: true })
+            expect(waiting.code).toBe(NEEDS_PERSON)
+            expect(waiting.text).toContain(link)
+            expect(waiting.text).toContain("invoice number")
+        }
+        expect(seen.filter((s) => s.path === "/api/themes/login")).toHaveLength(1)
+        decision = "gone"
+        expect((await add({ link: true })).text).toContain(link)
+        expect(seen.filter((s) => s.path === "/api/themes/login")).toHaveLength(2)
+        decision = "allow"
+        const locked = await add({ link: true })
+        expect(locked.code).toBe(NEEDS_PERSON)
+        expect(locked.text).toContain(`${site}/account`)
+        unlocked = true
+        expect((await add({ link: true })).code).toBe(0)
+    })
+
+    it("stops when the person pressed Cancel on the link", async () => {
+        app()
+        await add({ link: true })
+        decision = "deny"
+        await expect(add({ link: true })).rejects.toThrow("pressed Cancel")
     })
 
     it("keeps the login in the project's Library when home cannot be written", async () => {
@@ -244,15 +245,14 @@ describe("theme add, the first time", () => {
         const blocked = path.join(dir, "blocked")
         fs.writeFileSync(blocked, "a file, so no folder can be made here")
         vi.stubEnv("OJ_HOME", blocked)
-        await ready()
+        expect((await add({ invoice: INVOICE })).code).toBe(0)
         expect((await add()).code).toBe(0)
         expect(read("Library/OneJS/themes.json")).toContain(TOKEN)
     })
 
     it("leaves the cart login as it was, and keeps its own in a file of its own", async () => {
         app()
-        await ready()
-        await add()
+        await add({ invoice: INVOICE })
         expect(fs.readFileSync(path.join(dir, "home", "token"), "utf8")).toBe("oja_" + "b".repeat(32))
         const file = path.join(dir, "home", "themes.json")
         expect(fs.readFileSync(file, "utf8")).toContain(TOKEN)
@@ -270,13 +270,12 @@ describe("what is checked before anybody is asked for anything", () => {
         app("Assets/One/~"); app("Assets/Two/~")
         await expect(add()).rejects.toThrow("--app Assets/Two")
         await expect(add({ app: "Assets/Three" })).rejects.toThrow("no OneJS app at Assets/Three")
-        expect(seen.some((s) => s.path === "/api/themes/login")).toBe(false)
+        expect(seen.some((s) => s.path.startsWith("/api/themes/login"))).toBe(false)
     })
 
     it("takes the app it is told, or the one it is run in", async () => {
         const one = app("Assets/One/~"), two = app("Assets/Two/~")
-        await add({ app: "Assets/One" })
-        decision = "allow"; unlocked = true
+        await ready()
         expect((await add({ app: "Assets/One" })).code).toBe(0)
         expect(has(`${one}/@packs/@singtaa/kawaii/kawaiiTheme.ts`)).toBe(true)
         expect(has(`${two}/@packs`)).toBe(false)
@@ -574,9 +573,8 @@ describe("a theme in a cart", () => {
         const blocked = path.join(dir, "blocked")
         fs.writeFileSync(blocked, "a file, so no folder can be made here")
         vi.stubEnv("OJ_HOME", blocked)
-        await add({ cwd: cart })
+        expect((await add({ cwd: cart, invoice: INVOICE })).code).toBe(0)
         expect(inCart(".gitignore")).toContain(".oj")
-        decision = "allow"; unlocked = true
         expect((await add({ cwd: cart })).code).toBe(0)
         expect(inCart(".oj/themes.json")).toContain(TOKEN)
     })
@@ -611,7 +609,7 @@ describe("the rest of the command", () => {
         await ready()
         await add()
         await listThemes({ cwd: project, say: keep, print: keep })
-        expect(lines.at(-1)).toContain("mia has them all")
+        expect(lines.at(-1)).toContain("can get them all")
     })
 
     it("refuses what it does not know", async () => {

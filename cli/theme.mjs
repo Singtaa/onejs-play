@@ -1,8 +1,10 @@
 /**
  * `ojplay theme`: OneJS's themes, from onejs.com into a Unity project or a cart.
  *
- * `theme add <theme>` does everything a command can. What needs a person, one
- * link to open the first time, it prints, and exits 4: the same command run
+ * `theme add <theme>` needs the person's invoice number once on a machine. With
+ * --invoice it logs in with that and does the rest. Without it, it says what to
+ * ask the person and exits 4. With --link it prints a link for the person instead,
+ * where they sign in and enter the number themselves, and the same command run
  * again goes on from there. It never waits and never asks, so an agent can run it.
  *
  * The login is onejs.com's own and only gets themes. It is kept apart from
@@ -22,7 +24,7 @@ import { oneJSOf, unityProjectOf } from "./unity.mjs"
 import { install, readPackage } from "./unitypackage.mjs"
 
 const DEFAULT_THEMES_SITE = "https://onejs.com"
-/** A person has something to do; then the same command again. */
+/** A person has something to say or do; then the command again. */
 export const NEEDS_PERSON = 4
 
 const themesSite = (site) => new URL(site ?? process.env.OJ_THEMES_SITE ?? DEFAULT_THEMES_SITE).origin
@@ -56,7 +58,7 @@ function readLogins(file) {
     try { return JSON.parse(fs.readFileSync(file, "utf8")) } catch { return {} }
 }
 
-/** What this machine holds for the site: { token, handle }, or { pending: { code, url, poll, until } }, or null. */
+/** What this machine holds for the site: { token }, or { pending: { code, url, poll, until } }, or null. */
 function loginFor(site, spare) {
     for (const file of loginFiles(spare)) {
         const login = readLogins(file)[site]
@@ -183,18 +185,31 @@ function extract(app, pack, assets, was) {
     return { folder, kept: kept.map((name) => path.join(folder, ...name.split("/"))) }
 }
 
-/** A working login's token, or null after printing what the person has to do. */
-async function loggedIn(site, spare, { hasInvoice, print, say }) {
+function askForInvoice(print) {
+    print("Ask the person for the invoice number of their OneJS purchase on the Asset Store. It starts with IN and is in the receipt Unity emailed.")
+    print("Then run the same command again with --invoice <number>. It's needed once on this machine.")
+    print("If they would rather not give it to you, add --link instead: that prints a link where they enter it themselves.")
+}
+
+/** Logs this machine in with the invoice number, which is sent once and never kept. */
+async function loginWithInvoice(site, spare, invoice) {
+    const answer = await ask(site, "/login/invoice", { method: "POST", body: { invoice, device: deviceName() } })
+    if (answer.status !== 200) throw refusal(answer)
+    saveLogin(site, spare, { token: answer.body.token })
+    return answer.body.token
+}
+
+/** A login's token by link, or null after printing what the person has to do. */
+async function loginByLink(site, spare, { print, say }) {
     const login = loginFor(site, spare)
-    if (login?.token) return login.token
     const show = (pending) => {
         print(`Give this link to the person: ${pending.url}`)
-        print(`They open it, sign in and press Allow (code ${pending.code})${hasInvoice ? "" : ", and enter their Asset Store invoice number there"}. Then run the same command again.`)
+        print(`They open it, sign in, press Allow (code ${pending.code}) and enter their Asset Store invoice number there. Then run the same command again.`)
     }
     if (login?.pending && login.pending.until > Date.now()) {
         const polled = await ask(site, "/login/poll", { method: "POST", body: { poll: login.pending.poll } })
         if (polled.status === 200) {
-            saveLogin(site, spare, { token: polled.body.token, handle: polled.body.handle })
+            saveLogin(site, spare, { token: polled.body.token })
             say(`logged in to ${new URL(site).host} as ${polled.body.handle}`)
             return polled.body.token
         }
@@ -209,7 +224,7 @@ async function loggedIn(site, spare, { hasInvoice, print, say }) {
         }
         say("that link expired; here is a new one")
     }
-    const started = await ask(site, "/login", { method: "POST", body: { device: deviceName(), invoice: hasInvoice } })
+    const started = await ask(site, "/login", { method: "POST", body: { device: deviceName() } })
     if (started.status !== 200) throw refusal(started)
     const pending = { code: started.body.code, url: started.body.url, poll: started.body.poll, until: Date.now() + started.body.expiresIn * 1000 }
     saveLogin(site, spare, { pending })
@@ -233,7 +248,7 @@ async function download(site, link) {
 }
 
 /** `ojplay theme add <theme>`. Answers the exit code. */
-export async function addTheme(slug, { cwd = process.cwd(), invoice, app: wantedApp, demo = false, site: wantedSite, say = console.error, print = console.log } = {}) {
+export async function addTheme(slug, { cwd = process.cwd(), invoice, link: byLink = false, app: wantedApp, demo = false, site: wantedSite, say = console.error, print = console.log } = {}) {
     const site = themesSite(wantedSite)
     const project = unityProjectOf(cwd)
     if (project === null) checkCart(cwd, slug, { demo, app: wantedApp })
@@ -244,28 +259,29 @@ export async function addTheme(slug, { cwd = process.cwd(), invoice, app: wanted
     if (project === null) await checkEngine(theme)
     const app = project === null ? null : appFor(project, wantedApp, cwd)
 
-    const token = await loggedIn(site, spare, { hasInvoice: invoice !== undefined, print, say })
-    if (token === null) return NEEDS_PERSON
-    const call = (pathname, body) => ask(site, pathname, { method: "POST", body, token })
-    const endedLogin = () => {
+    const linkWith = (token) => ask(site, `/${slug}/link`, { method: "POST", token })
+    const known = loginFor(site, spare)?.token
+    let link = known === undefined ? null : await linkWith(known)
+    if (link?.status === 401) {
         forgetLogin(site, spare)
         say("this machine's login has ended")
-        return addTheme(slug, { cwd, invoice, app: wantedApp, demo, site: wantedSite, say, print })
+        link = null
     }
-
-    let link = await call(`/${slug}/link`)
-    if (link.status === 401) return endedLogin()
-    if (link.body.why === "locked" && invoice !== undefined) {
-        const redeemed = await call("/redeem", { invoice })
-        if (redeemed.status === 401) return endedLogin()
-        if (redeemed.status !== 200) throw refusal(redeemed)
-        say("the invoice unlocked the themes for this account")
-        link = await call(`/${slug}/link`)
+    if (invoice !== undefined && (link === null || link.body.why === "locked")) link = await linkWith(await loginWithInvoice(site, spare, invoice))
+    else if (link === null && byLink) {
+        const token = await loginByLink(site, spare, { print, say })
+        if (token === null) return NEEDS_PERSON
+        link = await linkWith(token)
+    } else if (link === null) {
+        askForInvoice(print)
+        return NEEDS_PERSON
     }
     if (link.body.why === "locked") {
         say(link.body.error)
-        print(`Give this link to the person: ${site}/account`)
-        print("They enter their Asset Store invoice number there. Then run the same command again.")
+        if (byLink) {
+            print(`Give this link to the person: ${site}/account`)
+            print("They enter their Asset Store invoice number there. Then run the same command again.")
+        } else askForInvoice(print)
         return NEEDS_PERSON
     }
     if (link.status !== 200) throw refusal(link)
@@ -387,8 +403,8 @@ export async function listThemes({ cwd = process.cwd(), site: wantedSite, say = 
     }
     if (answer.status !== 200) throw refusal(answer)
     for (const theme of answer.body.themes) print(`${theme.slug.padEnd(12)} ${theme.name} ${theme.version}`)
-    if (answer.body.handle === undefined) say(`not logged in; ${ANYWHERE} theme add <theme> starts that`)
-    else say(`${answer.body.handle} ${answer.body.unlocked ? "has them all" : "has not unlocked them yet"}`)
+    if (answer.body.unlocked === undefined) say(`not logged in; ${ANYWHERE} theme add <theme> starts that`)
+    else say(answer.body.unlocked ? "this machine can get them all" : "this machine's login has no OneJS purchase that still stands")
     return 0
 }
 

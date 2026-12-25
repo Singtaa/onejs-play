@@ -23,6 +23,7 @@ const FLAGS = {
     unlisted: "switch",
     gpu: "switch",
     demo: "switch",
+    link: "switch",
     site: "value",
     root: "value",
     window: "value",
