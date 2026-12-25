@@ -14,9 +14,11 @@ import { makeTemp } from "./temp.mjs"
 const dirs: string[] = []
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }) })
 
-function cart(source: string, { old = false } = {}) {
-    const root = makeTemp("oj-typecheck-")
-    dirs.push(root)
+function cart(source: string, { old = false, folder = "" } = {}) {
+    const temp = makeTemp("oj-typecheck-")
+    dirs.push(temp)
+    const root = path.join(temp, folder)
+    fs.mkdirSync(root, { recursive: true })
     if (old) {
         // A clone set up before the rules were shared: strict, with the DOM.
         fs.writeFileSync(path.join(root, "tsconfig.json"), JSON.stringify({
@@ -90,4 +92,25 @@ describe("ojplay typecheck", () => {
         expect(typecheck(cart(LOOSE, { old: true }), { quiet: true })).toBe(0)
         expect(typecheck(cart(DOM, { old: true }), { quiet: true })).not.toBe(0)
     }, 60_000)
+
+    // On Windows tsc.cmd was started through a shell with nothing quoted: "'C:\\...\\Cheese' is not recognized" (25 Dec 2026).
+    describe("in a folder with a space and an ampersand in its name", () => {
+        const folder = "Cheese Wheel & Co"
+
+        it("passes a clean cart and fails a wrong one", () => {
+            expect(typecheck(cart("export const n: number = 1\n", { folder }), { quiet: true })).toBe(0)
+            expect(typecheck(cart("export const n: number = \"one\"\n", { folder }), { quiet: true })).not.toBe(0)
+        }, 60_000)
+
+        it("does the same for a OneJS app in a Unity project", () => {
+            const app = (source: string) => {
+                const root = cart(source, { folder, old: true })
+                fs.mkdirSync(path.join(root, "types"))
+                fs.writeFileSync(path.join(root, "types", "global.d.ts"), "declare const CS: any\n")
+                return root
+            }
+            expect(typecheck(app("export const n: number = 1\n"), { quiet: true })).toBe(0)
+            expect(typecheck(app("export const n: number = \"one\"\n"), { quiet: true })).not.toBe(0)
+        }, 60_000)
+    })
 })
