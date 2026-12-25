@@ -1,5 +1,5 @@
 /**
- * `scene.simPass`, as the calls it makes on OneJS's ModelBridge (CreateSimPass,
+ * `scene.gpuParticles`, as the calls it makes on OneJS's ModelBridge (CreateSimPass,
  * SimPassReady, StepSimPass, SetSimPassInstances, ClearSimPass, ReadSimPass,
  * DestroySimPass). What the pass does on the graphics card is checked in a
  * browser on a real GPU (OneJS's Tools/sim-pass-check); this is oj's half:
@@ -61,10 +61,10 @@ afterEach(() => {
     vi.restoreAllMocks()
 })
 
-describe("scene.simPass", () => {
+describe("scene.gpuParticles", () => {
     it("makes one pass on the bridge with its source and sizes, and is ready when the bridge says so", async () => {
         const { scene: s } = scene()
-        const pass = s.simPass(OPTIONS)
+        const pass = s.gpuParticles(OPTIONS)
         expect(of("CreateSimPass")).toEqual([["CreateSimPass", WGSL, 128, 48, 80]])
         await expect(pass.ready).resolves.toBeUndefined()
         expect(pass.error).toBe("")
@@ -74,21 +74,21 @@ describe("scene.simPass", () => {
 
     it("refuses sizes the bridge could not make, before asking it", () => {
         const { scene: s } = scene()
-        expect(() => s.simPass({ ...OPTIONS, wgsl: "" })).toThrow(/wgsl/)
-        expect(() => s.simPass({ ...OPTIONS, stride: 50 })).toThrow(/stride/)
-        expect(() => s.simPass({ ...OPTIONS, stride: 0 })).toThrow(/stride/)
-        expect(() => s.simPass({ ...OPTIONS, slots: 0 })).toThrow(/slots/)
-        expect(() => s.simPass({ ...OPTIONS, slots: 1.5 })).toThrow(/slots/)
-        expect(() => s.simPass({ ...OPTIONS, uniformBytes: 70 })).toThrow(/uniformBytes/)
-        expect(() => s.simPass({ ...OPTIONS, uniformBytes: 0 })).toThrow(/uniformBytes/)
+        expect(() => s.gpuParticles({ ...OPTIONS, wgsl: "" })).toThrow(/wgsl/)
+        expect(() => s.gpuParticles({ ...OPTIONS, stride: 50 })).toThrow(/stride/)
+        expect(() => s.gpuParticles({ ...OPTIONS, stride: 0 })).toThrow(/stride/)
+        expect(() => s.gpuParticles({ ...OPTIONS, slots: 0 })).toThrow(/slots/)
+        expect(() => s.gpuParticles({ ...OPTIONS, slots: 1.5 })).toThrow(/slots/)
+        expect(() => s.gpuParticles({ ...OPTIONS, uniformBytes: 70 })).toThrow(/uniformBytes/)
+        expect(() => s.gpuParticles({ ...OPTIONS, uniformBytes: 0 })).toThrow(/uniformBytes/)
         // 1,048,576 slots of 48 bytes is 48 MiB, over the 32 MiB a pass may hold.
-        expect(() => s.simPass({ ...OPTIONS, slots: 1 << 20 })).toThrow(/32 MiB/)
+        expect(() => s.gpuParticles({ ...OPTIONS, slots: 1 << 20 })).toThrow(/32 MiB/)
         expect(of("CreateSimPass")).toEqual([])
     })
 
     it("sends each step's uniforms as their exact bits, in the order the steps were taken", () => {
         const { scene: s } = scene()
-        const pass = s.simPass(OPTIONS)
+        const pass = s.gpuParticles(OPTIONS)
         const a = new Float32Array(20)
         a[0] = 1.5
         a[1] = -0
@@ -107,14 +107,14 @@ describe("scene.simPass", () => {
 
     it("takes 0 groups as a step that only updates its uniforms, for a held frame", () => {
         const { scene: s } = scene()
-        const pass = s.simPass(OPTIONS)
+        const pass = s.gpuParticles(OPTIONS)
         pass.step(new Float32Array(20), 0)
         expect(of("StepSimPass").map((c) => c[3])).toEqual([0])
     })
 
     it("refuses uniforms of the wrong size and a group count WebGPU would refuse", () => {
         const { scene: s } = scene()
-        const pass = s.simPass(OPTIONS)
+        const pass = s.gpuParticles(OPTIONS)
         expect(() => pass.step(new Float32Array(19), 1)).toThrow(/80 bytes/)
         expect(() => pass.step(new Float32Array(20), -1)).toThrow(/groups/)
         expect(() => pass.step(new Float32Array(20), 65536)).toThrow(/groups/)
@@ -124,7 +124,7 @@ describe("scene.simPass", () => {
 
     it("draws as many instances as it is told, from 0 to its slots", () => {
         const { scene: s } = scene()
-        const pass = s.simPass(OPTIONS)
+        const pass = s.gpuParticles(OPTIONS)
         pass.instances = 8192 >> 6
         expect(pass.instances).toBe(128)
         pass.instances = 0
@@ -135,7 +135,7 @@ describe("scene.simPass", () => {
 
     it("clears a range of slots as bytes, and the whole pool with no range", () => {
         const { scene: s } = scene()
-        const pass = s.simPass(OPTIONS)
+        const pass = s.gpuParticles(OPTIONS)
         pass.clear(64, 32)
         pass.clear()
         expect(of("ClearSimPass").map((c) => c.slice(2))).toEqual([[64 * 48, 32 * 48], [0, 128 * 48]])
@@ -144,7 +144,7 @@ describe("scene.simPass", () => {
 
     it("reads a range of slots back as the bytes the bridge spells", async () => {
         const { scene: s } = scene()
-        const pass = s.simPass(OPTIONS)
+        const pass = s.gpuParticles(OPTIONS)
         const f = new Float32Array([2.25, -1, 0, 3])
         readAnswer = Array.from(new Int32Array(f.buffer)).join(",")
         const bytes = await pass.read(1, 1)
@@ -154,7 +154,7 @@ describe("scene.simPass", () => {
 
     it("rejects a read the bridge could not make, saying why", async () => {
         const { scene: s } = scene()
-        const pass = s.simPass(OPTIONS)
+        const pass = s.gpuParticles(OPTIONS)
         readAnswer = "!the device was lost"
         await expect(pass.read(0, 1)).rejects.toThrow(/the device was lost/)
     })
@@ -162,7 +162,7 @@ describe("scene.simPass", () => {
     it("tells a game it cannot run, so it can draw its fallback, and then steps nothing", async () => {
         readyAnswer = "unavailable: this page draws with WebGL 2, and a sim pass needs WebGPU"
         const { scene: s } = scene()
-        const pass = s.simPass(OPTIONS)
+        const pass = s.gpuParticles(OPTIONS)
         await expect(pass.ready).rejects.toThrow(/WebGPU/)
         expect(pass.error).toMatch(/WebGPU/)
         pass.step(new Float32Array(20), 1)
@@ -175,7 +175,7 @@ describe("scene.simPass", () => {
     it("says a compile error as the device wrote it", async () => {
         readyAnswer = "WGSL: 3:7 unresolved type 'vec5f'"
         const { scene: s } = scene()
-        const pass = s.simPass(OPTIONS)
+        const pass = s.gpuParticles(OPTIONS)
         await expect(pass.ready).rejects.toThrow(/vec5f/)
         expect(pass.error).toBe("WGSL: 3:7 unresolved type 'vec5f'")
     })
@@ -183,7 +183,7 @@ describe("scene.simPass", () => {
     it("on a OneJS without sim passes, is a pass that cannot run, not a throw", async () => {
         ;(globalThis as any).CS = { OneJS: { Models: { ModelBridge: bridge(["CreateSimPass"]) } } }
         const { scene: s } = scene()
-        const pass = s.simPass(OPTIONS)
+        const pass = s.gpuParticles(OPTIONS)
         await expect(pass.ready).rejects.toThrow(/newer OneJS/)
         expect(pass.error).toMatch(/newer OneJS/)
         pass.step(new Float32Array(20), 1)
@@ -192,7 +192,7 @@ describe("scene.simPass", () => {
 
     it("is destroyed once by dispose, and refuses use after it", () => {
         const { scene: s } = scene()
-        const pass = s.simPass(OPTIONS)
+        const pass = s.gpuParticles(OPTIONS)
         pass.dispose()
         pass.dispose()
         expect(of("DestroySimPass")).toEqual([["DestroySimPass", 1]])
@@ -202,7 +202,7 @@ describe("scene.simPass", () => {
 
     it("goes with its scene: the bridge frees it, and a dispose after asks for nothing", () => {
         const made = createScene()
-        const pass = made.scene.simPass(OPTIONS)
+        const pass = made.scene.gpuParticles(OPTIONS)
         made.dispose()
         expect(of("DisposeAll")).toHaveLength(1)
         pass.dispose()

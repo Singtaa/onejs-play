@@ -34,7 +34,7 @@ import type { BakeItem } from "./light/bake"
 import type { BakeOptionValues } from "./light/record"
 import { sceneBaker } from "./light/scene-bake"
 import { sha256 } from "./light/sha256"
-import { makeSimPass, type SimPass, type SimPassOptions } from "./sim-pass"
+import { makeGpuParticles, type GpuParticles, type GpuParticlesOptions } from "./gpu-particles"
 
 // Type-level redeclaration only, so dynamic host globals typecheck.
 // eslint-disable-next-line no-shadow-restricted-names
@@ -994,13 +994,13 @@ export interface Scene {
      * compute shader each step, and are drawn into the scene's picture after
      * its opaques and before the programs that read `scene.texture`.
      *
-     *     const pass = scene.simPass({ wgsl, slots: 8192, stride: 48, uniformBytes: 80 })
+     *     const pass = scene.gpuParticles({ wgsl, slots: 8192, stride: 48, uniformBytes: 80 })
      *     pass.ready.catch(() => useMeshEffect())
      *
      * WebGPU only, and drawn only while a program reads `scene.texture`. See
-     * `SimPassOptions` for the source's bindings, and `SimPass` for stepping.
+     * `GpuParticlesOptions` for the source's bindings, and `GpuParticles` for stepping.
      */
-    simPass(options: SimPassOptions): SimPass
+    gpuParticles(options: GpuParticlesOptions): GpuParticles
     pointLight(options: PointLightOptions): PointLight
     /**
      * Bakes the light that bounces round the scene into its static actors and
@@ -2953,7 +2953,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         scatter,
         texture,
         depth,
-        simPass: (o: SimPassOptions) => makeSimPass(b, o, () => !disposed),
+        gpuParticles: (o: GpuParticlesOptions) => makeGpuParticles(b, o, () => !disposed),
         pointLight,
         bake: ((first?: string | BakeOptions, options?: BakeOptions) => { sendMoves(); return baker.bake(first, options) }) as Scene["bake"],
         clearLight: baker.clearLight,
