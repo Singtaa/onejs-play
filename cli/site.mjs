@@ -204,9 +204,13 @@ export function tipOf(root, { timeoutMs } = {}) {
  * Why a later `ojplay push` refuses a flag that only chooses for a repo's
  * first push, or null. `s` is the repo's status and `sid` its first cart.
  * Asked for privacy the repo or cart no longer has, the push would put a
- * build where the flag meant it not to be, so nothing is pushed.
+ * build where the flag meant it not to be, so nothing is pushed. Nor is a
+ * cart with one of `themes` in it, to source anyone can read.
  */
-export function firstPushOnly(s, sid, { private: hidden = false, unlisted = false } = {}) {
+export function firstPushOnly(s, sid, { private: hidden = false, unlisted = false, themes = [] } = {}) {
+    if (themes.length > 0 && s.repoPublic) {
+        return `${s.url} is a public repo, and this cart has the ${themes.join(" and ")} theme, which may not be given away. Nothing was pushed: make its source private in the cart's Settings first. Who can play it is not changed by that`
+    }
     if (hidden && s.repoPublic) {
         return `${s.url} is a public repo, and --private only chooses for a repo's first push. Nothing was pushed: make its source private in a cart's Settings first`
     }

@@ -121,6 +121,13 @@ export function cartRecord(root, slug) {
     try { return JSON.parse(fs.readFileSync(path.join(recordFolder(root, slug), "files.json"), "utf8")) } catch { return { demo: false, files: {} } }
 }
 
+/** The themes this cart was given here that it still has a file of, by slug. A clone has no record of them; the site knows their files itself. */
+export function cartThemes(root) {
+    const all = path.join(root, ".oj", "themes")
+    return !fs.existsSync(all) ? [] : fs.readdirSync(all)
+        .filter((slug) => Object.keys(cartRecord(root, slug).files).some((name) => fs.existsSync(path.join(root, ...name.split("/"))))).sort()
+}
+
 /** Puts the files in the cart, and its guide and what was put there in .oj/themes/<slug>. Answers { kept, guide }, the guide null when the theme has none. */
 export function putInCart(root, assets, pack, files, { demo }) {
     const before = cartRecord(root, pack.slug), folder = recordFolder(root, pack.slug)

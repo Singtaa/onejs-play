@@ -15,6 +15,7 @@ import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { init } from "./init.mjs"
 import { setupStore } from "./store.mjs"
+import { cartThemes } from "./theme-files.mjs"
 import { login, pointAtLogin } from "./login.mjs"
 import { addressFromRemote, describePush, folderFor, git, sidFromRemote, siteOrigin, status, tokenOf, uncommitted } from "./site.mjs"
 import { isStarterFile, starterText, starterWithName } from "../build/starter.mjs"
@@ -127,7 +128,13 @@ export async function firstPush(root, { say, signIn = (dir) => login(dir), priva
         bearer = tokenOf(root)
     }
 
-    const made = await createEmpty(name, bearer, { private: hidden, visibility })
+    // A theme may be in a game and not given away, and a new cart's source is public: this one's isn't. Who can play it stays as asked.
+    const themes = cartThemes(root)
+    if (themes.length > 0 && !hidden) {
+        visibility ??= "public"
+        say(`this cart has the ${themes.join(" and ")} theme, which may not be given away, so its source is private. Who can play it is not changed by that`)
+    }
+    const made = await createEmpty(name, bearer, { private: hidden || themes.length > 0, visibility })
     if (made.status === 409) {
         const where = made.body.url ? ` at ${siteOrigin()}${made.body.url}` : ""
         say(`you already have a cart called "${made.body.name ?? name}",${where}`)

@@ -44,6 +44,7 @@ import { buildUnity, UsageError } from "./unity-build.mjs"
 import { add, fetchUsed, placeOf, remove, syncTypes, update } from "./carts.mjs"
 import { handOff, updateNotice } from "./global.mjs"
 import { theme } from "./theme.mjs"
+import { cartThemes } from "./theme-files.mjs"
 import { BIN, COMMAND, PACKAGE } from "../build/command.mjs"
 import { meant, parse } from "./args.mjs"
 
@@ -421,7 +422,7 @@ async function main() {
             const sid = flags.sid ? String(flags.sid) : await sidOf(root, bearer)
             const left = uncommitted(root)
             const before = await status(sid, { bearer })
-            const refused = firstPushOnly(before, sid, { private: flags.private === true, unlisted: flags.unlisted === true })
+            const refused = firstPushOnly(before, sid, { private: flags.private === true, unlisted: flags.unlisted === true, themes: cartThemes(root) })
             if (refused !== null) {
                 say(refused)
                 return 1

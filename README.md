@@ -457,6 +457,7 @@ Unity AssetBundle (.ojbundle) with `loadModelPack(name, { sha256, ids })`.
 Declare the SHA-256 of the exact pack file and the IDs of its
 `models-v1/<id>` prefab addresses. The loader verifies the bytes before
 asking Unity to open the pack and returns all requested models together.
+play.onejs.com is not such a host yet: it takes no `.ojbundle` file from a push.
 Pass each returned model to `scene.spawn` as usual. A pack stays loaded for
 the life of its scene, or until `unload` frees it (see "Letting go"). Give each ModelLit material its own linear
 `_PaintMask` to use the actor's four `colors` channels on that material.

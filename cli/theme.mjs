@@ -393,7 +393,8 @@ function addToCart(root, assets, pack, { name, onejsUi }, { demo, say, print }) 
         print(`  setArtLoader({ picture: (name) => loadTexture(file(name)) as any, font: (name) => loadFont(file(name)) as any })`)
         printAround(pack.slug, print)
     }
-    print(`The art is for your own games and not to give away, so keep the cart's repository private: a first push does that with ${ANYWHERE} push --private`)
+    print("The theme is for your own games and not to give away, so the cart's source has to be private: its first push makes it so, and the site refuses the theme's files in public source.")
+    print("To make the pictures hard to copy out of the running game too, turn on Scrambled in the cart's Settings: that is your choice.")
     printGuide(guide && path.relative(root, guide).split(path.sep).join("/"), print)
     return 0
 }

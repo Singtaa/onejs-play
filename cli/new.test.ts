@@ -177,6 +177,27 @@ describe("the first ojplay push makes the cart on the site", () => {
         expect(said[0]).toBe(`made @owner/pop-rocks on ${host()} (private repo)`)
     })
 
+    it("makes the source private by itself when the cart has a theme, says so, and leaves who can play it as asked", async () => {
+        const { cart } = made()
+        const record = path.join(cart, ".oj", "themes", "kawaii")
+        fs.mkdirSync(record, { recursive: true })
+        fs.writeFileSync(path.join(record, "files.json"), JSON.stringify({ demo: false, files: { "kawaiiTheme.ts": "x" } }))
+        fs.writeFileSync(path.join(cart, "kawaiiTheme.ts"), "export {}\n")
+        const { code, said } = await push(cart)
+        expect(code).toBe(0)
+        expect(created[0]!.body).toEqual({ name: "Pop Rocks", empty: true, private: true, visibility: "public" })
+        expect(said[0]).toContain("has the kawaii theme, which may not be given away, so its source is private")
+        expect(said[1]).toBe(`made @owner/pop-rocks on ${host()} (private repo)`)
+    })
+
+    it("leaves the source public once the theme's files are gone from the cart", async () => {
+        const { cart } = made()
+        fs.mkdirSync(path.join(cart, ".oj", "themes", "kawaii"), { recursive: true })
+        fs.writeFileSync(path.join(cart, ".oj", "themes", "kawaii", "files.json"), JSON.stringify({ demo: false, files: { "kawaiiTheme.ts": "x" } }))
+        expect((await push(cart)).code).toBe(0)
+        expect(created[0]!.body).toEqual({ name: "Pop Rocks", empty: true })
+    })
+
     it("asks for an Unlisted first cart with --unlisted, in the create itself, and says it is one", async () => {
         const { cart } = made()
         const { code, said } = await push(cart, undefined, false, "unlisted")

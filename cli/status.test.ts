@@ -196,6 +196,11 @@ describe("a later push asked for --private or --unlisted", () => {
         expect(firstPushOnly(repo("a", "a"), sid, { private: true })).toMatch(/is a public repo, and --private only chooses/)
     })
 
+    it("refuses a cart with a theme in it while the repo is public, and pushes it once that is private", () => {
+        expect(firstPushOnly(repo("a", "a"), sid, { themes: ["kawaii"] })).toMatch(/has the kawaii theme, which may not be given away. Nothing was pushed: make its source private/)
+        expect(firstPushOnly({ ...repo("a", "a"), repoPublic: false }, sid, { themes: ["kawaii"] })).toBeNull()
+    })
+
     it("pushes when the cart is already what was asked for, or nothing was asked", () => {
         const unlisted = repo("a", "a", null, [{ ...first("a"), visibility: "unlisted" }])
         expect(firstPushOnly(unlisted, sid, { unlisted: true })).toBeNull()
