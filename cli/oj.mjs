@@ -132,6 +132,7 @@ const HELP = `usage: ${COMMAND} <command> [options]
                           --app <folder>  which OneJS app gets it, when the project has several
                           --demo          its demo too: in the app, or in an empty folder as a
                                           cart of its own
+                          It stops before a cart gets one that play.onejs.com's engine can't run yet
   theme list            the themes, and whether this account has them
   theme logout          forget that login, which only gets themes, here and on onejs.com
 

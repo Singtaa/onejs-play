@@ -75,6 +75,8 @@ let bytes: Buffer
 let sha256: string | undefined
 let linkTo: string | undefined
 let minimums: { onejs?: string, onejsUi?: string }
+/** Which onejs-ui play.onejs.com says its engine has; undefined when it says nothing, as before the engine with 0.0.7. */
+let engineUi: string | undefined
 const seen: { path: string, auth?: string, body: any }[] = []
 
 beforeEach(async () => {
@@ -82,7 +84,7 @@ beforeEach(async () => {
     project = path.join(dir, "Game")
     write("ProjectSettings/ProjectVersion.txt", "m_EditorVersion: 6000.5.2f1\n")
     write("Assets/readme.txt", "")
-    decision = "pending"; unlocked = false; loginEnded = false; bytes = pack(kawaii()); sha256 = undefined; linkTo = undefined; minimums = {}; seen.length = 0
+    decision = "pending"; unlocked = false; loginEnded = false; bytes = pack(kawaii()); sha256 = undefined; linkTo = undefined; minimums = {}; engineUi = undefined; seen.length = 0
     server = createServer(async (req, res) => {
         let text = ""
         for await (const chunk of req) text += chunk
@@ -92,6 +94,8 @@ beforeEach(async () => {
         const ended = () => send(401, { error: "This login has ended.", why: "login" })
         const themes = [{ slug: "kawaii", name: "Kawaii", version: "1.0.0", ...minimums }, { slug: "pixel", name: "Pixel", version: "1.0.0" }]
         switch (req.url) {
+            // play.onejs.com's, which the same stand-in answers.
+            case "/api/version": return send(200, { commit: "0", runtime: "1.0.0", onejsUi: engineUi })
             case "/api/themes": return req.headers.authorization === undefined ? send(200, { themes }) : known ? send(200, { themes, handle: "mia", unlocked }) : ended()
             case "/api/themes/login": return send(200, { code: "WDJB-MJHT", url: `${site}/device?code=WDJB-MJHT`, poll: "secret-poll", expiresIn: 600 })
             case "/api/themes/login/poll":
@@ -118,6 +122,7 @@ beforeEach(async () => {
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r))
     site = `http://127.0.0.1:${(server.address() as { port: number }).port}`
     vi.stubEnv("OJ_THEMES_SITE", site)
+    vi.stubEnv("OJ_SITE", site)
     vi.stubEnv("OJ_HOME", path.join(dir, "home"))
     vi.stubEnv("OJ_TOKEN", "ojp_" + "c".repeat(32))
     // A cart login on this machine, which must never go to the themes' site.
@@ -470,6 +475,7 @@ describe("a theme in a cart", () => {
         fs.mkdirSync(path.join(cart, ".git"))
         await ready()
         minimums = { onejsUi: "0.0.7" }
+        engineUi = "0.0.7"
         bytes = pack(withDemo())
         const done = await add({ cwd: cart, demo: true })
         expect(done.text).toContain("run --headed")
@@ -486,6 +492,26 @@ describe("a theme in a cart", () => {
         await add({ cwd: cart, demo: true })
         expect(inCart("game.ts")).toBe("game 2\n")
         expect(inCart("index.tsx")).toBe("mine\n")
+    })
+
+    it("refuses before anybody is asked for anything while the engine's onejs-ui is too old for the theme", async () => {
+        minimums = { onejsUi: "0.0.7" }
+        const refused = async (options: Record<string, unknown>) => {
+            const before = fs.readdirSync(cart)
+            await expect(add({ cwd: cart, ...options })).rejects.toThrow("OJPlay can't run Kawaii yet, so nothing was added")
+            expect(fs.readdirSync(cart)).toEqual(before)
+        }
+        for (engineUi of [undefined, "0.0.6"]) await refused({ demo: true })
+        put("oj.json", "{}")
+        for (engineUi of [undefined, "0.0.6"]) await refused({})
+        expect(new Set(seen.map((s) => s.path))).toEqual(new Set(["/api/themes", "/api/version"]))
+        expect(fs.existsSync(path.join(dir, "home", "themes.json"))).toBe(false)
+
+        for (engineUi of ["0.0.7", "0.1.0"]) expect((await add({ cwd: cart })).code).toBe(NEEDS_PERSON)
+        // A Unity project has its own onejs-ui, from npm.
+        engineUi = undefined; seen.length = 0
+        expect((await add()).code).toBe(NEEDS_PERSON)
+        expect(seen.some((s) => s.path === "/api/version")).toBe(false)
     })
 
     it("asks nobody for anything where it cannot go", async () => {

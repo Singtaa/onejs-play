@@ -17,6 +17,7 @@ import { ignoreLocally, init } from "./init.mjs"
 import { home } from "./local.mjs"
 import { deviceName } from "./login.mjs"
 import { GUIDE, cartRecord, demoInApp, digest, filesForCart, hasDemo, putFiles, putInCart, sourceOf } from "./theme-files.mjs"
+import { version } from "./site.mjs"
 import { oneJSOf, unityProjectOf } from "./unity.mjs"
 import { install, readPackage } from "./unitypackage.mjs"
 
@@ -240,6 +241,7 @@ export async function addTheme(slug, { cwd = process.cwd(), invoice, app: wanted
     const { themes } = (await ask(site, "")).body
     const theme = themes?.find((t) => t.slug === slug)
     if (theme === undefined) throw new Error(`${slug === undefined ? "Which theme" : `There is no theme called ${slug}`}? The themes are ${(themes ?? []).map((t) => t.slug).join(", ")}`)
+    if (project === null) await checkEngine(theme)
     const app = project === null ? null : appFor(project, wantedApp, cwd)
 
     const token = await loggedIn(site, spare, { hasInvoice: invoice !== undefined, print, say })
@@ -331,6 +333,17 @@ function checkCart(root, slug, { demo, app }) {
     const isCart = fs.existsSync(path.join(root, "oj.json"))
     if (demo && !empty && !(isCart && slug !== undefined && cartRecord(root, slug).demo)) throw new Error("This is not a Unity project, and outside one --demo makes a new cart, in an empty folder. Run it in one")
     if (!demo && !isCart) throw new Error("This is not a Unity project or a cart. Run it in the project's folder, the one with Assets in it, or in the cart's, the one with oj.json")
+}
+
+/**
+ * Throws while play.onejs.com's engine has an older onejs-ui than the theme needs:
+ * a cart runs on the engine's own, whatever it installs. A site that doesn't say
+ * which one its engine has is from before 0.0.7.
+ */
+async function checkEngine({ name, onejsUi }) {
+    if (onejsUi === undefined) return
+    const has = (await version()).onejsUi
+    if (has === undefined || older(has, onejsUi)) throw new Error(`OJPlay can't run ${name} yet, so nothing was added. The theme works in a Unity project today, and on OJPlay from its next engine version`)
 }
 
 /** The theme in a cart, or its demo as one. */
