@@ -38,7 +38,15 @@ export const ASSET_TYPES = {
     ".woff": "font/woff",
     ".woff2": "font/woff2",
     ".glb": "model/gltf-binary",
-    ".ojbundle": "application/octet-stream",
+}
+
+/**
+ * A model pack, which only a private cart's own store holds. The site's table
+ * has no such type, so no push or public cart carries one; a cart run here
+ * still reads the one beside its source.
+ */
+export function isModelPack(name) {
+    return extOf(name) === ".ojbundle"
 }
 
 /** The images the site will store: narrower than the ones it can name. PlaySite UPLOADABLE_IMAGE. */
@@ -107,16 +115,17 @@ export function contentTypeOf(name) {
  * the cart: it says what the site would do and what to change.
  */
 export function resolveAsset(root, name) {
-    if (!validAssetName(name)) {
+    const pack = isModelPack(name) && validSitePath(name) && !name.startsWith(`${RESERVED_ASSET_FOLDER}/`)
+    if (!pack && !validAssetName(name)) {
         if (name.startsWith(`${RESERVED_ASSET_FOLDER}/`)) {
             return { reason: `${name}: the site never serves a file inside an assets/ folder. Move it to ${name.slice(RESERVED_ASSET_FOLDER.length + 1)} and ask for it by that name.` }
         }
-        if (!isAssetName(name)) {
+        if (!isAssetName(name) && !isModelPack(name)) {
             return { reason: `${name}: not an asset type the site serves (${Object.keys(ASSET_TYPES).join(" ")}).` }
         }
         return { reason: `${name}: not a name the site accepts (letters, digits, . _ - in each part, at most ${MAX_PATH_DEPTH} levels, ${MAX_NAME_LENGTH} characters).` }
     }
-    if (!isUploadableAsset(name) && !isSidecar(name)) {
+    if (!pack && !isUploadableAsset(name) && !isSidecar(name)) {
         return { reason: `${name}: the site does not store ${extOf(name)} images; convert it to png or jpg.` }
     }
     const file = exactFile(root, name)
@@ -184,7 +193,7 @@ function eachAsset(root) {
             const rel = prefix + entry.name
             if (entry.isDirectory() && rel === `${OJ_FOLDER}/carts`) continue
             if (entry.isDirectory()) walk(path.join(dir, entry.name), rel + "/")
-            else if (entry.isFile() && isAssetName(rel)) found.push(rel)
+            else if (entry.isFile() && (isAssetName(rel) || isModelPack(rel))) found.push(rel)
         }
     }
     walk(root, "")

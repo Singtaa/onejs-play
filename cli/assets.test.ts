@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import fs from "node:fs"
 import path from "node:path"
-import { contentTypeOf, isUploadableAsset, resolveAsset, unservableAssets, validAssetName } from "./assets.mjs"
+import { assetNames, contentTypeOf, isAssetName, isUploadableAsset, resolveAsset, unservableAssets, validAssetName } from "./assets.mjs"
 import { serve } from "./local.mjs"
 import { makeTemp } from "./temp.mjs"
 
@@ -104,6 +104,23 @@ describe("the local origin's /assets/", () => {
             // Only StreamingAssets: the container's own files are fetched up front, never on demand.
             expect((await fetch(`${server.url}runtime/Other.wasm`)).status).toBe(404)
             expect(asked).toHaveLength(2)
+        } finally {
+            server.close()
+        }
+    })
+
+    it("lists and serves a model pack whole, which the site's own table does not name", async () => {
+        const bytes = Buffer.from(Array.from({ length: 4096 }, (_, i) => i % 256))
+        const root = cart({ "index.tsx": "" })
+        fs.writeFileSync(path.join(root, "models.ojbundle"), bytes)
+        expect(assetNames(root)).toContain("models.ojbundle")
+        expect(isAssetName("models.ojbundle")).toBe(false)
+        const server = await serve({ runtime: root, root, manifest: { name: "t" }, bundle: () => "" })
+        try {
+            const answer = await fetch(`${server.url}assets/models.ojbundle`)
+            expect(answer.status).toBe(200)
+            expect(answer.headers.get("content-type")).toBe("application/octet-stream")
+            expect(Buffer.from(await answer.arrayBuffer()).equals(bytes)).toBe(true)
         } finally {
             server.close()
         }

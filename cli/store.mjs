@@ -32,7 +32,7 @@ import { createHash } from "node:crypto"
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import { ASSET_TYPES, isUploadableAsset } from "./assets.mjs"
+import { ASSET_TYPES, isModelPack, isUploadableAsset } from "./assets.mjs"
 import { home } from "./local.mjs"
 import { addressFromRemote, sidFromRemote, tokenOf } from "./site.mjs"
 import { COMMAND, PACKAGE } from "../build/command.mjs"
@@ -47,7 +47,6 @@ const LFS_TYPE = "application/vnd.git-lfs+json"
 const VERSION = "version https://git-lfs.github.com/spec/v1"
 const MAX_POINTER_BYTES = 1024
 const HOOK_MARK = "# ojplay pre-push: sends stored files before the push"
-const isModelPack = (name) => name.toLowerCase().endsWith(".ojbundle")
 
 /** Files asked about in one request. The site takes 1000, and looks each of them up in its bucket. */
 const BATCH = 300
@@ -59,7 +58,7 @@ const SAID_SINGLY = 20
 
 /** Whether a file at `name` of `size` bytes leaves git. */
 export function isStored(name, size) {
-    return size >= STORE_MIN_BYTES && isUploadableAsset(name) && !isModelPack(name)
+    return size >= STORE_MIN_BYTES && isUploadableAsset(name)
 }
 
 /** The store's object key for these bytes under this name. PlaySite storeKey. */
@@ -467,7 +466,9 @@ function assetsToPush(cwd, updates, remoteName) {
     const listed = gitOut(["rev-list", "--objects", ...tips, "--not", ...known, `--remotes=${remoteName}`], cwd) ?? ""
     for (const line of listed.split("\n")) {
         const space = line.indexOf(" ")
-        if (space > 0 && isUploadableAsset(line.slice(space + 1))) names.set(line.slice(0, space), line.slice(space + 1))
+        const name = line.slice(space + 1)
+        // A model pack is not stored, but the push has to see it to refuse it.
+        if (space > 0 && (isUploadableAsset(name) || isModelPack(name))) names.set(line.slice(0, space), name)
     }
     return names
 }
@@ -638,7 +639,7 @@ export function ojCommand() {
 
 /** The lines .git/info/attributes needs: every stored type through filter oj. */
 export function attributeRules() {
-    const exts = Object.keys(ASSET_TYPES).filter((ext) => isUploadableAsset(`x${ext}`) && !isModelPack(ext))
+    const exts = Object.keys(ASSET_TYPES).filter((ext) => isUploadableAsset(`x${ext}`))
     return exts.flatMap((ext) => [`*${ext} filter=oj -text`, `*${ext.toUpperCase()} filter=oj -text`]).join("\n") + "\n"
 }
 

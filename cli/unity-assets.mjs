@@ -24,7 +24,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { RESERVED_ASSET_FOLDER, isAssetName, resolveAsset } from "./assets.mjs"
+import { RESERVED_ASSET_FOLDER, isAssetName, isModelPack, resolveAsset } from "./assets.mjs"
 import { PAGE_FOLDER } from "../build/page.mjs"
 
 export { cartsPlugin, syncCartAssets } from "./unity-carts.mjs"
@@ -43,7 +43,7 @@ export function cartAssets(root) {
             if (prefix === "" && (entry.name === RESERVED_ASSET_FOLDER || entry.name === PAGE_FOLDER)) continue
             const rel = prefix + entry.name
             if (entry.isDirectory()) walk(path.join(dir, entry.name), rel + "/")
-            else if (entry.isFile() && isAssetName(rel) && resolveAsset(root, rel).file !== undefined) names.push(rel)
+            else if (entry.isFile() && (isAssetName(rel) || isModelPack(rel)) && resolveAsset(root, rel).file !== undefined) names.push(rel)
         }
     }
     walk(root, "")

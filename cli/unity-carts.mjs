@@ -26,7 +26,7 @@ import { BIN } from "../build/command.mjs"
 import { readUsedCarts } from "./game.mjs"
 import { KEPT, cartsDir, fetchUsed, hashOf, shown } from "./carts.mjs"
 import { siteOrigin } from "./site.mjs"
-import { RESERVED_ASSET_FOLDER, isAssetName } from "./assets.mjs"
+import { RESERVED_ASSET_FOLDER, isAssetName, isModelPack } from "./assets.mjs"
 import { PAGE_FOLDER } from "../build/page.mjs"
 
 const CART_IMPORT = /^(@[A-Za-z0-9-]+\/[A-Za-z0-9-]+)(?:\/(.+))?$/
@@ -61,7 +61,7 @@ export function servable(dir, prefix = "") {
         if (prefix === "" && entry.name === PAGE_FOLDER) continue
         const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`
         if (entry.isDirectory()) out.push(...servable(dir, rel))
-        else if (isAssetName(rel)) out.push(rel)
+        else if (isAssetName(rel) || isModelPack(rel)) out.push(rel)
     }
     return out
 }
