@@ -1070,7 +1070,8 @@ it is, `{ x, y, width, height }`, once laid out), `click(x, y)`,
 console error or a row that looks wrong (`cli/rows.mjs`, measured from resolved
 layout): in a centred row, a slider's track, a toggle's box or a text field's
 input off the row's centre line; in any row, a control within 8px of its
-neighbour, measured from a text's ink rather than its box. When the script throws,
+neighbour, measured from a text's ink rather than its box. Rows without a
+control are the design's own, and so is a child positioned absolutely. When the script throws,
 a screenshot lands in `.oj/failed.png`; call `shot(file)` for one otherwise.
 `examples/wordie/playtest.mjs` is the one to
 copy from. With no script, `ojplay test` lets the cart run `--for` seconds
