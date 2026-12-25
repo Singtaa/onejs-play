@@ -322,6 +322,15 @@ describe("the Chrome a run starts", () => {
         expect(pick([own, testing(1200), testing(1228), shell])).toEqual({ got: testing(1228), warned: [] })
     })
 
+    it("headless on macOS, is the newest Chrome for Testing installed by its version, before Playwright's own", () => {
+        // Playwright's 1228 is Chrome 149, whose hidden pages stop at a key press. A Chrome somebody installed by version is the one they chose.
+        const cache = `${home}/.cache/puppeteer/chrome`
+        const versioned = (v: string) => `${cache}/mac_arm-${v}/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`
+        dirs[cache] = ["mac_arm-99.0.4844.51", "mac_arm-159.0.8154.59", "mac_arm-159.0.8154.6"]
+        expect(pick([own, testing(1228), ...dirs[cache].map((d) => versioned(d.slice(8)))])).toEqual({ got: versioned("159.0.8154.59"), warned: [] })
+        delete dirs[cache]
+    })
+
     it("headless on macOS, is chrome-headless-shell when there is no Chrome for Testing", () => {
         expect(pick([own, shell])).toEqual({ got: shell, warned: [] })
     })

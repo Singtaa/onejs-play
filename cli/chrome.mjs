@@ -30,8 +30,10 @@ const CANDIDATES = {
 /**
  * Chromes that are nobody's own browser, for a headless run on macOS: Chrome
  * for Testing (its own bundle id, com.google.chrome.for.testing), then
- * chrome-headless-shell, each where Playwright and Puppeteer put them, newest
- * first. A headless run of /Applications/Google Chrome.app is that app to
+ * chrome-headless-shell, each where Puppeteer and Playwright put them, newest
+ * first. Puppeteer's come first: they are there because somebody installed that
+ * version (npx @puppeteer/browsers install chrome@159), while Playwright's is
+ * whatever it was built with. A headless run of /Applications/Google Chrome.app is that app to
  * macOS: while it runs, it is the person's "Google Chrome", and clicking
  * Chrome in the Dock activates the windowless copy instead of starting theirs
  * (a run left for 16 h kept a person's Chrome from opening at all).
@@ -41,7 +43,7 @@ export function headlessCandidates(home = os.homedir(), list = listDir) {
     const join = path.posix.join
     const newest = (dir, prefix) => list(dir)
         .filter((n) => n.startsWith(prefix))
-        .sort((a, b) => (Number(b.slice(prefix.length).replace(/\D.*$/, "")) || 0) - (Number(a.slice(prefix.length).replace(/\D.*$/, "")) || 0) || b.localeCompare(a))
+        .sort((a, b) => (Number(b.slice(prefix.length).replace(/\D.*$/, "")) || 0) - (Number(a.slice(prefix.length).replace(/\D.*$/, "")) || 0) || b.localeCompare(a, undefined, { numeric: true }))
         .map((n) => join(dir, n))
     const arches = ["arm64", "x64"]
     const playwright = join(home, "Library", "Caches", "ms-playwright")
@@ -49,8 +51,8 @@ export function headlessCandidates(home = os.homedir(), list = listDir) {
     const testingApp = "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
     return [
         join("/Applications", testingApp),
-        ...newest(playwright, "chromium-").flatMap((d) => arches.map((a) => join(d, `chrome-mac-${a}`, testingApp))),
         ...newest(join(puppeteer, "chrome"), "mac").flatMap((d) => arches.map((a) => join(d, `chrome-mac-${a}`, testingApp))),
+        ...newest(playwright, "chromium-").flatMap((d) => arches.map((a) => join(d, `chrome-mac-${a}`, testingApp))),
         ...newest(playwright, "chromium_headless_shell-").flatMap((d) => arches.map((a) => join(d, `chrome-headless-shell-mac-${a}`, "chrome-headless-shell"))),
         ...newest(join(puppeteer, "chrome-headless-shell"), "mac").flatMap((d) => arches.map((a) => join(d, `chrome-headless-shell-mac-${a}`, "chrome-headless-shell"))),
     ]
