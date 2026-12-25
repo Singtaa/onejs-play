@@ -15,14 +15,22 @@
  * So this measures what is seen, from resolved layout (worldBound), for every
  * horizontal row:
  *
- *   misaligned: in a row centred on the cross axis, a child's visible part
+ *   misaligned: in a row centred on the cross axis, a control's visible part
  *   whose vertical centre is more than `tolerance` pixels off the centre of
  *   the row's content box, the line align-items: center puts every box on.
+ *   Only a control can be off without its author seeing why: a plain box or a
+ *   text sits off that line because of a margin, a translate or a wrap somebody
+ *   wrote (a price under a name, a card raised in a hand).
  *
  *   crowded: a control (slider, toggle, text field) whose visible parts come
  *   within `minGap` pixels of a neighbour's. Only pairs with a control count:
  *   text runs placed flush make a line (Ember's and Tuner's code listings),
  *   and tiles and keys that touch are a design choice.
+ *
+ * A child placed by hand is in neither check: one positioned absolutely (a
+ * badge on a corner) is not laid out by the row, and one with an align-self of
+ * its own asked for another line. A row that wrapped onto several lines has no
+ * one centre, so only the gaps along each line are looked at.
  *
  * A text's visible part is its ink: its measured width, placed by its
  * alignment inside its content box. It is an expression for the game's page,
@@ -30,13 +38,16 @@
  * (Tools/playtest) run the same check.
  */
 
-/** UI Toolkit's FlexDirection.Row and Align.Center, as the proxy reports them. */
+/** UI Toolkit's FlexDirection.Row, Align.Auto, Align.Center and Position.Absolute, as the proxy reports them. */
 const ROW = 2
+const AUTO = 0
 const CENTER = 2
+const ABSOLUTE = 1
 
 /**
  * The expression. Resolves to a JSON array of problems, empty when every row
- * is fine: `{ row, kind: "misaligned", spread, parts: [{ child, part, offset }] }`
+ * is fine: `{ row, kind: "misaligned", spread, parts: [{ child, part, offset }] }`,
+ * where `parts` lists what shares the control's line too,
  * or `{ row, kind: "crowded", gaps: [{ between: [a, b], gap }] }`.
  */
 export function rowProblemsExpression({ tolerance = 1, minGap = 8 } = {}) {
@@ -93,29 +104,34 @@ export function rowProblemsExpression({ tolerance = 1, minGap = 8 } = {}) {
         const walk = (e, path) => {
             const r = e.resolvedStyle
             if (r.flexDirection === ${ROW} && shown(e)) {
-                const children = kids(e).filter(shown).map((c) => ({ child: name(c), ...partsOf(c) })).filter((c) => c.parts.length > 0)
+                const children = kids(e).filter((c) => shown(c) && c.resolvedStyle.position !== ${ABSOLUTE})
+                    .map((c) => ({ child: name(c), self: c.resolvedStyle.alignSelf, top: c.worldBound.y, bottom: c.worldBound.yMax, ...partsOf(c) }))
+                    .filter((c) => c.parts.length > 0)
+                const lines = children.some((a) => children.some((b) => a.top >= b.bottom))
 
-                if (r.alignItems === ${CENTER}) {
-                    const parts = children.flatMap((c) => c.parts.map((p) => ({ child: c.child, part: p.part, y: p.y })))
+                if (r.alignItems === ${CENTER} && !lines) {
+                    const centred = children.filter((c) => c.self === ${AUTO} || c.self === ${CENTER})
+                    const parts = centred.flatMap((c) => c.parts.map((p) => ({ child: c.child, control: c.control, part: p.part, y: p.y })))
                     if (parts.length > 1) {
                         const b = e.worldBound
                         const top = b.y + r.borderTopWidth + r.paddingTop
                         const centre = top + (b.height - r.borderTopWidth - r.paddingTop - r.borderBottomWidth - r.paddingBottom) / 2
                         const ys = parts.map((p) => p.y).sort((a, b) => a - b)
                         const off = parts.map((p) => ({ child: p.child, part: p.part, offset: round(p.y - centre) }))
-                        if (off.some((p) => Math.abs(p.offset) > TOL)) {
+                        if (off.some((p, i) => parts[i].control && Math.abs(p.offset) > TOL)) {
                             problems.push({ row: path, kind: "misaligned", spread: round(ys[ys.length - 1] - ys[0]), parts: off })
                         }
                     }
                 }
 
-                const runs = children.map((c) => ({ child: c.child, control: c.control,
+                const runs = children.map((c) => ({ child: c.child, control: c.control, top: c.top, bottom: c.bottom,
                     x: Math.min(...c.parts.map((p) => p.x)), xMax: Math.max(...c.parts.map((p) => p.xMax)) }))
                     .sort((a, b) => a.x - b.x)
                 const gaps = []
-                for (let i = 1; i < runs.length; i++) {
-                    const a = runs[i - 1], b = runs[i]
-                    if (!a.control && !b.control) continue
+                for (let i = 0; i < runs.length; i++) {
+                    // The next one along that stands beside it, not above or below it on another line.
+                    const a = runs[i], b = runs.slice(i + 1).find((c) => c.top < a.bottom && c.bottom > a.top)
+                    if (!b || !a.control && !b.control) continue
                     const gap = round(b.x - a.xMax)
                     if (gap < MIN_GAP) gaps.push({ between: [a.child, b.child], gap })
                 }
