@@ -74,7 +74,12 @@ describe("rows", () => {
         expect(check(row([text({ x: 0, y: 10, w: 50, h: 20 }, "speed"), slider(80, 0, { alignSelf: 1 }, 0)]))).toEqual([])
     })
 
-    it("does not measure a row of several lines against one centre", () => {
-        expect(check(row([slider(0, 0, {}, 0), slider(0, 0, {}, 30)], 50)).filter((p: { kind: string }) => p.kind === "misaligned")).toEqual([])
+    it("leaves controls that wrapped onto lines of their own", () => {
+        expect(check(row([slider(0, 0, {}, 0), slider(0, 0, {}, 30)], 50))).toEqual([])
+    })
+
+    it("still finds a crowded pair on the second line of a wrapped row", () => {
+        const found = check(row([slider(0, 0, {}, 0), slider(0, 0, {}, 30), text({ x: 102, y: 30, w: 60, h: 20 }, "0.94")], 50))
+        expect(describeRowProblems(found)).toEqual(["row root crowded: Slider to TextElement 2px"])
     })
 })

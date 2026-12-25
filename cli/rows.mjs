@@ -30,7 +30,7 @@
  * A child placed by hand is in neither check: one positioned absolutely (a
  * badge on a corner) is not laid out by the row, and one with an align-self of
  * its own asked for another line. A row that wrapped onto several lines has no
- * one centre, so only its gaps are looked at.
+ * one centre, so only the gaps along each line are looked at.
  *
  * A text's visible part is its ink: its measured width, placed by its
  * alignment inside its content box. It is an expression for the game's page,
@@ -124,13 +124,14 @@ export function rowProblemsExpression({ tolerance = 1, minGap = 8 } = {}) {
                     }
                 }
 
-                const runs = children.map((c) => ({ child: c.child, control: c.control,
+                const runs = children.map((c) => ({ child: c.child, control: c.control, top: c.top, bottom: c.bottom,
                     x: Math.min(...c.parts.map((p) => p.x)), xMax: Math.max(...c.parts.map((p) => p.xMax)) }))
                     .sort((a, b) => a.x - b.x)
                 const gaps = []
-                for (let i = 1; i < runs.length; i++) {
-                    const a = runs[i - 1], b = runs[i]
-                    if (!a.control && !b.control) continue
+                for (let i = 0; i < runs.length; i++) {
+                    // The next one along that stands beside it, not above or below it on another line.
+                    const a = runs[i], b = runs.slice(i + 1).find((c) => c.top < a.bottom && c.bottom > a.top)
+                    if (!b || !a.control && !b.control) continue
                     const gap = round(b.x - a.xMax)
                     if (gap < MIN_GAP) gaps.push({ between: [a.child, b.child], gap })
                 }
