@@ -588,7 +588,7 @@ export function ensureGltfast(project, root) {
     return `Added ${GLTFAST_PACKAGE} ${GLTFAST_VERSION} to Packages/manifest.json: this cart has 3D models, and Unity installs it when the project next opens.`
 }
 
-/** npm in `root`, output passed through. Returns the exit code. */
+/** npm in `root`, output passed through. Returns the exit code. Windows needs a shell for npm.cmd and quotes nothing, so never pass a path here. */
 export function npm(root, args) {
     const bin = process.platform === "win32" ? "npm.cmd" : "npm"
     const result = spawnSync(bin, args, { cwd: root, stdio: "inherit", shell: process.platform === "win32" })

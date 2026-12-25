@@ -174,16 +174,28 @@ export function namesCS(files) {
     return null
 }
 
-/** `tsc --noEmit` from the game's own install, with its output passed through. Returns the exit code. */
-export function typecheck(root, { quiet = false } = {}) {
-    const bin = path.join(root, "node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc")
-    if (!fs.existsSync(bin)) {
+/**
+ * TypeScript's own tsc in the game's install, run by this Node and not
+ * through .bin: Windows starts tsc.cmd only through a shell, which cuts a
+ * folder's name at its first space.
+ */
+function tscProgram(root) {
+    const home = path.join(root, "node_modules", "typescript")
+    try {
+        return path.join(home, JSON.parse(fs.readFileSync(path.join(home, "package.json"), "utf8")).bin.tsc)
+    } catch {
         throw new Error(`typescript is not installed here. Run ${COMMAND} init, then npm install.`)
     }
+}
+
+/** `tsc --noEmit` from the game's own install, with its output passed through. Returns the exit code. */
+export function typecheck(root, { quiet = false } = {}) {
+    const program = tscProgram(root)
+    const tsc = (...args) => spawnSync(process.execPath, [program, ...args], { cwd: root, stdio: quiet ? "ignore" : "inherit" }).status ?? 1
     // A OneJS app in a Unity project (ojplay init --unity) declares its globals in
     // types/global.d.ts and checks by its own tsconfig, as every OneJS app does.
     if (fs.existsSync(path.join(root, "types", "global.d.ts"))) {
-        return spawnSync(bin, ["--noEmit"], { cwd: root, stdio: quiet ? "ignore" : "inherit", shell: process.platform === "win32" }).status ?? 1
+        return tsc("--noEmit")
     }
     // A cart: its own tsconfig for paths and types, overridden by the editor's rules,
     // so an older clone's strict, DOM-typed tsconfig checks the way the editor does.
@@ -197,8 +209,8 @@ export function typecheck(root, { quiet = false } = {}) {
         compilerOptions: { ...CART_COMPILER_OPTIONS, lib: [...CART_COMPILER_OPTIONS.lib], noEmit: true },
         files: ["host.d.ts"],
     }, null, 4) + "\n")
-    const result = spawnSync(bin, ["-p", config], { cwd: root, stdio: quiet ? "ignore" : "inherit", shell: process.platform === "win32" })
+    const code = tsc("-p", config)
     const host = namesCS(readTree(root))
     if (host !== null && !quiet) console.error(`[${BIN}] ${NAMES_CS} (${host})`)
-    return result.status ?? 1
+    return code
 }
