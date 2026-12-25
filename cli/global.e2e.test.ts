@@ -138,6 +138,33 @@ describe(`npm install -g ${PACKAGE}`, () => {
         expect(fs.readFileSync(path.join(folder, ".oj", "bundle.js"), "utf8")).toContain("the portal")
     }, 60_000)
 
+    // git starts ojplay by the path written into the clone's config and hook, and
+    // here that path has a space in it (temp-with-space.ts).
+    it("is started by git for a stored file and a push, from the folder it is installed in", async () => {
+        const cart = path.join(work, "stored")
+        const origin = path.join(work, "stored.git")
+        fs.mkdirSync(cart)
+        const git = (...args: string[]) => {
+            const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: cart, encoding: "utf8", env: env() })
+            expect(r.status, `git ${args.join(" ")}\n${r.stdout}${r.stderr}`).toBe(0)
+            return r.stdout.trim()
+        }
+        git("init", "-q", "--bare", origin)
+        git("init", "-q", "-b", "main")
+        git("remote", "add", "origin", origin)
+        const made = await ojplay(["init"], cart)
+        expect(made.code, made.out).toBe(0)
+        expect(git("config", "filter.oj.process")).toContain(work.split(path.sep).pop()!)
+        fs.mkdirSync(path.join(cart, "assets"), { recursive: true })
+        fs.writeFileSync(path.join(cart, "assets", "dot.png"), Buffer.from("89504e470d0a1a0a", "hex"))
+        // filter.oj.required: git refuses the file when it cannot start the filter.
+        git("add", "assets/dot.png")
+        git("commit", "-qm", "one")
+        expect(fs.readFileSync(path.join(cart, git("rev-parse", "--git-path", "hooks/pre-push")), "utf8")).toContain(" pre-push ")
+        git("push", "-q", "origin", "main")
+        expect(git("ls-remote", "origin", "main")).toContain(git("rev-parse", "HEAD"))
+    }, 60_000)
+
     it("hands off to the cart's own ojplay, from anywhere inside the cart", async () => {
         const cart = path.join(work, "pinned")
         const own = path.join(cart, "node_modules", ...PACKAGE.split("/"))
