@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import { startStandalone } from "../standalone"
 import { getCurrentRuntime } from "../runtime"
+import { assetUrl, setAssetBase } from "../asset"
+// @ts-expect-error plain JS
+import { prologue } from "../../cli/unity-build.mjs"
 
 /**
  * A stand-in for the OneJS host: a root element, a Screen, a panel whose scale
@@ -83,6 +86,26 @@ describe("startStandalone", () => {
         const runtime = startStandalone()
         expect(getCurrentRuntime()).toBe(runtime.oj)
         expect(runtime.oj.stage).toEqual({ width: 1280, height: 800, pixelRatio: 1 })
+    })
+
+    /** What `build --unity` puts before a cart's entry, run on this oj, as the bundle runs it. */
+    function runPrologue(root: string, production: boolean) {
+        const body = prologue(root, { production }).split("\n").filter((l: string) => !l.startsWith("import ")).join("\n")
+        new Function("setAssetBase", "unityAssets", "react", body)(setAssetBase, {}, {})
+    }
+
+    it("keeps the folder the build set for a cart's files, in a player and in the editor, a used cart's too", () => {
+        ;(globalThis as any).CS.UnityEngine.Application = { streamingAssetsPath: "/Game/StreamingAssets" }
+        runPrologue("/Project/Lightning", true)
+        startStandalone()
+        expect(assetUrl("clap.wav")).toBe("/Game/StreamingAssets/onejs/carts/Lightning/clap.wav")
+        expect(assetUrl("@ada/pad@1.0.0/hum.wav")).toBe("/Game/StreamingAssets/onejs/carts/Lightning/@ada/pad@1.0.0/hum.wav")
+        for (const fn of host.teardowns.splice(0)) fn()
+
+        runPrologue("/Project/Lightning", false)
+        startStandalone()
+        expect(assetUrl("clap.wav")).toBe("/Project/Lightning/clap.wav")
+        expect(assetUrl("@ada/pad@1.0.0/hum.wav")).toBe("/Project/Lightning/.oj/carts/@ada/pad@1.0.0/hum.wav")
     })
 
     it("scales the panel by the pixel ratio, so one logical pixel is one CSS pixel", () => {
