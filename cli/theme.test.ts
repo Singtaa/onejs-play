@@ -166,6 +166,8 @@ describe("theme add, the first time", () => {
         const first = await add()
         expect(first.code).toBe(NEEDS_PERSON)
         expect(first.text).toContain("Ask the person for the invoice number")
+        expect(first.text).toContain("wait for the answer")
+        expect(first.text).not.toContain("--link")
         expect(first.text).toContain("--invoice <number>")
         expect(seen.map((s) => s.path)).toEqual(["/api/themes"])
         expect(has(HOME_PATH)).toBe(false)

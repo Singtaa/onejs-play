@@ -185,10 +185,10 @@ function extract(app, pack, assets, was) {
     return { folder, kept: kept.map((name) => path.join(folder, ...name.split("/"))) }
 }
 
+/** --link is left out: an agent told of it here ran that by itself and never asked for the number. */
 function askForInvoice(print) {
-    print("Ask the person for the invoice number of their OneJS purchase on the Asset Store. It starts with IN and is in the receipt Unity emailed.")
+    print("Ask the person for the invoice number of their OneJS purchase on the Asset Store, and wait for the answer. It starts with IN and is in the receipt Unity emailed.")
     print("Then run the same command again with --invoice <number>. It's needed once on this machine.")
-    print("If they would rather not give it to you, add --link instead: that prints a link where they enter it themselves.")
 }
 
 /** Logs this machine in with the invoice number, which is sent once and never kept. */
