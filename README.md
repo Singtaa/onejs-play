@@ -564,6 +564,17 @@ Three things that are not obvious from the code:
   again on any of their setters; `edgeFade` is `SetMeshEdgeFade(id, start,
   end)`, sent only when given above `[0, 0]`. A splat is refused before
   anything is made, and so is a host without the call.
+- **A splat can be painted from a picture.** `scene.splatPicture` is
+  `CreateSplatPicture(size)` and `SetSplatPicture(id, weights, colors)`, an
+  object of its own so several meshes can show one; `splat.picture` and
+  `mesh.splatPicture` are `SetMeshSplatPicture(mesh, picture, channel x4,
+  fadeFrom, fadeTo, seconds)`, channel -1 for a layer the vertices keep and
+  picture 0 to take it off. At creation it shows at once, the setter's first
+  fades in over 0.3 seconds. The bridge keeps the dots, so a picture outlives
+  the cart's arrays, and takes a destroyed one off every mesh itself. A splat
+  without one makes none of these calls. A host without them refuses
+  `scene.splatPicture`, before anything is made. The bake reads the vertices'
+  paint, not the picture's.
 - **`unlit` and `blend` are looks too.** `SetMeshUnlit(id)`, and
   `SetMeshAdditive(id)` for `"add"` or `SetMeshPremultiplied(id, texture)`
   for `"premultiplied"` (false) and `"premultipliedTexture"` (true), run
