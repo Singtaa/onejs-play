@@ -16,7 +16,7 @@ export type { EvaluateBundleOptions } from "./sandbox"
 export { createCartSheets } from "./cart-sheets"
 export type { CartSheets } from "./cart-sheets"
 
-export { createRuntime, getCurrentRuntime } from "./runtime"
+export { createRuntime, getCurrentRuntime, FIRST_DRAW_CAP } from "./runtime"
 export { setWasmModule, setWasmBase } from "./wasm"
 export { setAssetBase, getAssetBase } from "./asset"
 export { resetTheme, THEME_USS } from "./theme"
