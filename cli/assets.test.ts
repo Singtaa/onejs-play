@@ -87,6 +87,20 @@ describe("resolving /assets/<name> in a cart folder", () => {
 })
 
 describe("the local origin's /assets/", () => {
+    // Served as the sound, a pointer stopped the whole page in Unity's alert.
+    it("refuses a pointer git left for a stored file, and says what fetches it", async () => {
+        const root = cart({ "roll.wav": `version https://git-lfs.github.com/spec/v1\noid sha256:${"a".repeat(64)}\nsize 176444\n`, "pop.wav": "RIFF" })
+        const said: string[] = []
+        const server = await serve({ runtime: root, root, manifest: {}, bundle: () => "", refused: (why: string) => said.push(why) })
+        try {
+            expect((await fetch(`${server.url}assets/pop.wav`)).status).toBe(200)
+            expect((await fetch(`${server.url}assets/roll.wav`)).status).toBe(404)
+            expect(said).toEqual([expect.stringMatching(/^roll\.wav: only git's pointer.* init fetches it\.$/)])
+        } finally {
+            server.close()
+        }
+    })
+
     it("fetches a StreamingAssets file the container lacks once, keeps it, and 404s one the site lacks", async () => {
         const runtime = cart({})
         const asked: string[] = []

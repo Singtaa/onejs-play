@@ -369,6 +369,7 @@ export async function launch({ headless = true, gpu = false, sound = false, wind
     const browser = new Browser(child, profile, page, () => stderr, log, context)
     browser.keepProfile = keep
     browser.sound = sound
+    browser.headless = headless
     // From here the browser is ours to close: a step that fails must not
     // leave it running with nobody holding its handle.
     try {
@@ -663,6 +664,8 @@ export class Browser {
         /** A profile launch() was given to keep: the close leaves it. */
         this.keepProfile = false
         this.sound = false
+        // Nobody can answer a dialog in one: receive() does.
+        this.headless = false
         this.page = page
         /** When this browser was attached to: what a run's CPU is divided by (cpuCost). */
         this.began = Date.now()
@@ -699,6 +702,12 @@ export class Browser {
             // here and nowhere else.
             const e = m.params.entry
             line = { level: e.level === "warning" ? "warn" : e.level, text: `${e.source}: ${e.text}${e.url ? " " + e.url : ""}` }
+        } else if (m.method === "Page.javascriptDialogOpening" && this.headless) {
+            // An open dialog stops the page, and every call after it goes unanswered. Unity opens one for
+            // an error it can't get past: a sound file that isn't sound left two runs saying only "did not
+            // answer in 30s". An error, since the site's frame lets no cart open one.
+            this.call("Page.handleJavaScriptDialog", { accept: true }, m.sessionId).catch(() => {})
+            if (m.params.type !== "beforeunload") line = { level: "error", text: `the page opened a dialog, closed here (${m.params.type}): ${m.params.message}` }
         }
         if (line !== null) {
             // Unity ends every log with a newline of its own.

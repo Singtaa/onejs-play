@@ -20,6 +20,20 @@ function browser() {
 describe("the CLI's CDP calls", () => {
     afterEach(() => { vi.useRealTimers() })
 
+    // Unity's alert over a sound it could not decode stopped the page for good.
+    it("closes a dialog nobody can answer and says what it said, and leaves a window's to its person", () => {
+        const opens = (headless: boolean, type = "alert") => {
+            const { b, sent } = browser()
+            b.headless = headless
+            b.receive({ method: "Page.javascriptDialogOpening", params: { type, message: "Unable to decode audio data" } })
+            return { console: b.console, asked: sent.map((m) => [m.method, m.params]) }
+        }
+        const closed = [["Page.handleJavaScriptDialog", { accept: true }]]
+        expect(opens(true)).toEqual({ console: [{ level: "error", text: "the page opened a dialog, closed here (alert): Unable to decode audio data" }], asked: closed })
+        expect(opens(true, "beforeunload")).toEqual({ console: [], asked: closed })
+        expect(opens(false)).toEqual({ console: [], asked: [] })
+    })
+
     // windows-latest took 15 to 26 s to capture the font fixture's 3x phone
     // (6 Nov 2026), and the 30 s every call gets refused it there.
     it("waits for a screenshot past the time a call gets", async () => {

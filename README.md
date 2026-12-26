@@ -436,6 +436,11 @@ sends eight at once, and past 20 files it says a line a request rather than one
 a file. A checkout uses the filter protocol's `delay`: git hands over every
 path first, so what the cache lacks is fetched together.
 
+A clone made without the filter holds pointers where stored files were. A local
+run answers 404 for one and names `ojplay init`, which fetches it: served as a
+sound, a pointer once ended in Unity's own alert, which stops a page for good.
+A headless run closes any dialog the page opens and fails on what it said.
+
 A clone whose `origin` is not the site's and that already commits pointers
 (init and the push both name them) turns them back into whole files with one
 step, from the working folder's real bytes:

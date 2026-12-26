@@ -32,7 +32,7 @@ import { createHash } from "node:crypto"
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import { ASSET_TYPES, isModelPack, isUploadableAsset } from "./assets.mjs"
+import { ASSET_TYPES, LFS_VERSION, isModelPack, isUploadableAsset } from "./assets.mjs"
 import { home } from "./local.mjs"
 import { addressFromRemote, sidFromRemote, tokenOf } from "./site.mjs"
 import { COMMAND, PACKAGE } from "../build/command.mjs"
@@ -44,7 +44,7 @@ export const STORE_MIN_BYTES = 64 * 1024
 export const STORE_ORIGIN = "https://store.onejsusercontent.com"
 
 const LFS_TYPE = "application/vnd.git-lfs+json"
-const VERSION = "version https://git-lfs.github.com/spec/v1"
+const VERSION = LFS_VERSION
 const MAX_POINTER_BYTES = 1024
 const HOOK_MARK = "# ojplay pre-push: sends stored files before the push"
 

@@ -22,6 +22,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
+import { COMMAND } from "../build/command.mjs"
 
 /** Every extension an asset may have, and its content type. PlaySite ASSET_TYPES. */
 export const ASSET_TYPES = {
@@ -137,6 +138,19 @@ export function resolveAsset(root, name) {
         return { reason: `${name}: no such file in the cart.${hint}` }
     }
     return { file }
+}
+
+/** What a git LFS pointer starts with: the small text git leaves for a stored file it could not fetch. */
+export const LFS_VERSION = "version https://git-lfs.github.com/spec/v1"
+
+/**
+ * Why `file` can't stand for `name` here, or null. A plain `git clone` leaves
+ * a pointer where a stored file was, which the site answers with the real
+ * bytes and this machine doesn't have.
+ */
+export function leftAsPointer(file, name) {
+    if (fs.statSync(file).size > 1024 || !fs.readFileSync(file, "utf8").startsWith(`${LFS_VERSION}\n`)) return null
+    return `${name}: only git's pointer to it is here, not the file itself. ${COMMAND} init fetches it.`
 }
 
 /**

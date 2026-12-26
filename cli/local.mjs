@@ -14,7 +14,7 @@ import os from "node:os"
 import path from "node:path"
 import { containerBoot } from "../host/boot.mjs"
 import { gameCsp } from "../host/csp.mjs"
-import { contentTypeOf, resolveAsset } from "./assets.mjs"
+import { contentTypeOf, leftAsPointer, resolveAsset } from "./assets.mjs"
 import { DEFAULT_SITE } from "./site.mjs"
 
 /** The four files a container is. Mirrors RUNTIME_FILES in the site's staging script. */
@@ -247,9 +247,10 @@ export function serve({ runtime, root, manifest, bundle, site = DEFAULT_SITE, po
                 name = used[3]
             }
             const asset = resolveAsset(from, name)
-            if (asset.reason !== undefined) {
-                refused(asset.reason)
-                return send(404, asset.reason, "text/plain")
+            const reason = asset.reason ?? leftAsPointer(asset.file, name)
+            if (reason !== null) {
+                refused(reason)
+                return send(404, reason, "text/plain")
             }
             res.writeHead(200, { "content-type": contentTypeOf(name), "cache-control": "no-store" })
             return fs.createReadStream(asset.file).pipe(res)
