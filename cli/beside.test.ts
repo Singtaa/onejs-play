@@ -9,12 +9,15 @@ import { BESIDE_FRAME, BESIDE_PAGE } from "../host/beside.mjs"
  * does not go as planned: the cart that was running must still be the one on screen.
  */
 type Word = { type: string, payload: Record<string, unknown> }
-interface Fake { address: string, style: Record<string, string>, heard: Word[], tell(type: string, payload?: object): void, post(data: object): void, removed: boolean }
+interface Fake { address: string, style: Record<string, string>, heard: Word[], tell(type: string, payload?: object): void, post(data: object): void, removed: boolean, element: unknown }
 
 const origin = "https://cart.example"
 let frames: Fake[]
 let listeners: Record<string, ((e: unknown) => void)[]>
 let lockHolder: unknown
+/** What has the keys in the page, and whether the page itself has them. */
+let active: unknown
+let pageHasKeys: boolean
 /** What a frame answers to a word, by the word. The tests change it. */
 let answers: Record<string, (frame: Fake, payload: Record<string, unknown>) => void>
 let consoleLines: Word[]
@@ -22,7 +25,7 @@ let consoleLines: Word[]
 function element(tag: string): Record<string, unknown> {
     const own: Record<string, ((e: unknown) => void)[]> = {}
     const made: Record<string, unknown> = {
-        style: {}, append() {}, getAnimations: () => [], animate: () => ({ cancel() {} }), focus() {},
+        style: {}, append() {}, getAnimations: () => [], animate: () => ({ cancel() {} }), focus() { active = made }, blur() { if (active === made) active = null },
         addEventListener: (type: string, fn: (e: unknown) => void) => { (own[type] ??= []).push(fn) },
         fire: (type: string, e: object) => { for (const fn of own[type] ?? []) fn({ type, preventDefault() {}, ...e }) },
         requestPointerLock() { lockHolder = made; for (const fn of listeners.pointerlockchange ?? []) fn({}); return Promise.resolve() },
@@ -37,7 +40,7 @@ function element(tag: string): Record<string, unknown> {
             },
         }
         const fake: Fake = {
-            get address() { return made.src as string }, get style() { return made.style as Record<string, string> }, get removed() { return made.removed === true },
+            element: made, get address() { return made.src as string }, get style() { return made.style as Record<string, string> }, get removed() { return made.removed === true },
             heard: [], tell: (type, payload = {}) => fake.post({ source: "oj-frame", type, payload }),
             post: (data) => { for (const fn of listeners.message ?? []) fn({ source: contentWindow, origin, data }) },
         }
@@ -50,15 +53,17 @@ function element(tag: string): Record<string, unknown> {
 }
 
 let holds: Record<string, unknown>[]
-function page(options: object = {}) {
+function page(options: object = {}, nested = false) {
     const doc = {
         createElement: (tag: string) => { const e = element(tag); if (tag === "div") holds.push(e); return e },
         addEventListener: (type: string, fn: (e: unknown) => void) => { (listeners[type] ??= []).push(fn) },
         exitPointerLock: () => { lockHolder = null; for (const fn of listeners.pointerlockchange ?? []) fn({}) },
-        get pointerLockElement() { return lockHolder }, activeElement: null,
+        get pointerLockElement() { return lockHolder }, get activeElement() { return active }, hasFocus: () => pageHasKeys,
     }
-    const make = new Function("document", "location", "addEventListener", "removeEventListener", BESIDE_PAGE + "\nreturn makeBeside")(
-        doc, { origin }, doc.addEventListener, (type: string, fn: (e: unknown) => void) => { listeners[type] = listeners[type]!.filter((f) => f !== fn) })
+    const window = { top: nested ? {} : null as unknown }
+    if (!nested) window.top = window
+    const make = new Function("window", "document", "location", "addEventListener", "removeEventListener", BESIDE_PAGE + "\nreturn makeBeside")(
+        window, doc, { origin }, doc.addEventListener, (type: string, fn: (e: unknown) => void) => { listeners[type] = listeners[type]!.filter((f) => f !== fn) })
     return make({ frame: "/cart", apart: "/cart?apart", into: { append() {} }, hear: (type: string, payload: Record<string, unknown>) => consoleLines.push({ type, payload }), ...options })
 }
 const said = (frame: Fake) => frame.heard.map((w) => w.type)
@@ -66,7 +71,7 @@ const shown = () => frames.filter((f) => !f.removed).sort((a, b) => Number(b.sty
 
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-    frames = []; listeners = {}; lockHolder = null; consoleLines = []; holds = []
+    frames = []; listeners = {}; lockHolder = null; active = null; pageHasKeys = true; consoleLines = []; holds = []
     answers = {
         first: (f, { source }) => f.tell(source === null ? "empty" : "ready", { ms: 5, apart: f.address.includes("apart"), beside: true }),
         ask: (f, { name }) => f.tell("answer " + name, { value: false }),
@@ -224,6 +229,37 @@ describe("the mouse a cart has locked", () => {
         await beside.first("one")
         for (const fn of listeners.pointerlockerror!) fn({})
         expect(frames[0]!.heard.at(-1)).toEqual({ type: "locked", payload: { on: false, refused: true } })
+    })
+})
+
+describe("the keys", () => {
+    const shownSays = (frame: Fake) => frame.heard.findLast((w) => w.type === "shown")!.payload.focus
+    // The cart had them once, so its frame is still what this page would give them to, but they are in the code beside it.
+    async function typingBeside(nested: boolean) {
+        const beside = page({}, nested)
+        await beside.first("one")
+        active = frames[0]!.element
+        pageHasKeys = false
+        answers.leave = (f) => f.tell("left", { left: { state: "s", now: 1, held: [] }, touched: true, focused: false })
+        await beside.swap("two")
+    }
+
+    it("stay in the editor, for somebody who types on while the new code comes in", async () => {
+        await typingBeside(true)
+        expect(shownSays(frames[1]!)).toBe(false)
+        expect(active).toBe(frames[0]!.element)
+    })
+
+    it("go to the cart that shows when they come back to the page", async () => {
+        await typingBeside(true)
+        for (const fn of listeners.focus!) fn({})
+        expect(active).toBe(frames[1]!.element)
+    })
+
+    it("are the new cart's in a page of its own, though the save was made in another window", async () => {
+        await typingBeside(false)
+        expect(shownSays(frames[1]!)).toBe(true)
+        expect(active).toBe(frames[1]!.element)
     })
 })
 

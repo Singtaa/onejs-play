@@ -192,6 +192,8 @@ const words = {
     },
 }
 const focus_ = () => { try { window.focus() } catch {} }
+/* A cart that came in while the keys were elsewhere has not had its canvas focused yet. */
+addEventListener("focus", () => { if (document.activeElement === null || document.activeElement === document.body) canvas.focus() })
 addEventListener("message", (e) => {
     if (e.source !== parent || e.origin !== HOST) return
     const message = e.data
@@ -267,6 +269,8 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
     const hold = document.createElement("div")
     hold.style.cssText = "position:absolute;inset:0;z-index:0"
     into.append(hold)
+    // Given the keys, this document hands them on: the frame it gave them to last may lie underneath, and a frame that is the active one already takes them only after a blur.
+    addEventListener("focus", () => { if (shown !== null) { shown.element.blur(); shown.element.focus() } })
     const held = () => document.pointerLockElement === hold
     const tellLock = (refused) => { if (shown !== null) shown.say("locked", { on: held(), refused }) }
     document.addEventListener("pointerlockchange", () => tellLock(false))
@@ -393,7 +397,8 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
         }
         put(next, "shown")
         put(old, "under")
-        const focus = focused || document.activeElement === old.element
+        // In a page of its own (the site's editor), only when the keys are the cart's: somebody may be typing beside it.
+        const focus = focused || (document.activeElement === old.element && (window === window.top || document.hasFocus()))
         if (focus) next.element.focus()
         next.say("shown", { focus, lock: held() })
         old.say("hidden")
