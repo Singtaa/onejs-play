@@ -5,7 +5,16 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # A branch that needs a sibling's unreleased branch names it:
+  # gh workflow run ci.yml --ref <branch> -f react=<branch of onejs-react>
   workflow_dispatch:
+    inputs:
+      react:
+        description: onejs-react branch
+        default: main
+      unity:
+        description: onejs-unity branch
+        default: main
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -45,7 +54,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Singtaa/onejs-react
-          ref: main
+          ref: ${{ inputs.react || 'main' }}
           path: onejs-react
 
       # onejs-react links its element code, the onejs-elements package, with
@@ -59,7 +68,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Singtaa/onejs-unity
-          ref: main
+          ref: ${{ inputs.unity || 'main' }}
           path: onejs-unity
 
       # onejs-unity's shader language is the onejs-sl package, which it links
