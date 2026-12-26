@@ -329,6 +329,32 @@ export class Game {
 }
 
 /**
+ * A cart under `ojplay run --watch`, which is in a frame of the page (local.mjs's watchPage), so
+ * what reads the cart itself (`read`, `find`, `eval` of its objects) does not reach it. A person
+ * plays this one.
+ */
+export class WatchedGame extends Game {
+    async frame() {
+        return this.lastFrame = Number(await this.eval("__ojLocal.frame()"))
+    }
+
+    async reload({ keepState = false } = {}) {
+        // The bar starts with the save, not with the build.
+        await this.eval("__ojLocal.saving()")
+        try {
+            const built = await build(this.root, { keepNames: true })
+            this.server.bundle = built.code
+        } catch (error) {
+            const lines = error.lines ? error.lines.join("\n") : error.message
+            await this.eval(`__ojLocal.failed(${JSON.stringify(lines)})`)
+            throw error
+        }
+        this.eval(`__ojLocal.reload(${keepState === true})`).catch(() => {})
+        return this.ready(30000)
+    }
+}
+
+/**
  * The page function that hands `visit` each element with text, in screen
  * order, until it returns true. However deep: a limit would leave the text
  * past it off the screen without a word, and a tree has an end.
@@ -389,7 +415,7 @@ export function findExpression(spec) {
  * cart's sound, in a window only. `first` is a script
  * the document runs before any other, and `make` builds the Game, for `ojplay film`.
  */
-export async function start(root, { headless = true, gpu = false, sound = false, window: size, runtime: pinned, light = false, port = 0, profile = null, first = null, make = (parts) => new Game(parts), say = () => {} } = {}) {
+export async function start(root, { headless = true, gpu = false, sound = false, window: size, runtime: pinned, light = false, port = 0, profile = null, first = null, watching = false, make = (parts) => watching ? new WatchedGame(parts) : new Game(parts), say = () => {} } = {}) {
     if (profile !== null && port === 0) throw new Error("a kept browser profile needs a fixed port: what a page stores belongs to its origin, and port 0 gives it a new one every run")
     // State kept over a swap is found by component name, which minifying would change build to build.
     const built = await build(root, { keepNames: true })
@@ -410,7 +436,7 @@ export async function start(root, { headless = true, gpu = false, sound = false,
     // served the newest one kept here (pipelines.mjs). SwiftShader's would be
     // a software adapter's, so a headless run without --gpu records nothing.
     const record = !headless || gpu
-    const server = await serve({ runtime, root, manifest, bundle: () => server.bundle, site, port, refused: (reason) => say(`404 ${reason}`), fetchStreaming: streamingFetcher(site, runtimeVersion), light, record, pipelines: (key) => newestSet(root, key) })
+    const server = await serve({ runtime, root, manifest, bundle: () => server.bundle, site, port, refused: (reason) => say(`404 ${reason}`), fetchStreaming: streamingFetcher(site, runtimeVersion), light, record, watching, pipelines: (key) => newestSet(root, key) })
     server.bundle = built.code
     server.record = record
     say(`serving ${server.url}`)

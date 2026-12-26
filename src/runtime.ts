@@ -190,6 +190,10 @@ export interface RuntimeOptions {
      * as it is made), nothing holds.
      */
     pendingCompiles?: () => number
+    /** Where the cart's clock starts, in seconds: 0, or the time its old code had come to (beside.ts). */
+    now?: number
+    /** Hears each distinct error a cart's frame throws, beside the console. */
+    onFrameError?: (error: unknown) => void
 }
 
 /** What the container holds. Games only ever see `oj`. */
@@ -204,6 +208,11 @@ export interface ContainerRuntime {
      * really passed, and is `dtSeconds` when left out.
      */
     beginFrame(dtSeconds: number, realSeconds?: number): void
+    /**
+     * Waits a frame for the first screen's programs without running one, for a host that decides
+     * itself what the first frame is (beside.ts). False once the clock may run.
+     */
+    holdFirstDraw(realSeconds: number): boolean
     /**
      * Replace the stage with a newly measured viewport. `pixelRatio` left out
      * keeps the stage's own, so a host that never knew one is not reset to 1.
@@ -254,7 +263,7 @@ export function createRuntime(options: RuntimeOptions): ContainerRuntime {
     setPlayContext(options.play ?? null)
     setCartIdentity(options.cart ?? null, options.version)
 
-    const time: TimeState = { now: 0, dt: 0, realDt: 0, frame: 0 }
+    const time: TimeState = { now: options.now ?? 0, dt: 0, realDt: 0, frame: 0 }
 
     // The first screen's hold: "idle" until the cart's first commit arms it,
     // "holding" until its programs have drawn or the cap passes, then "done".
@@ -274,6 +283,13 @@ export function createRuntime(options: RuntimeOptions): ContainerRuntime {
         } catch {
             return 0
         }
+    }
+    const holdFirstDraw = (realSeconds: number): boolean => {
+        if (hold !== "holding") return false
+        heldFor += realSeconds
+        if (pending() > 0 && heldFor < FIRST_DRAW_CAP) return true
+        endHold()
+        return false
     }
     let stage = stageOf(options.viewport?.width ?? 0, options.viewport?.height ?? 0, options.viewport?.pixelRatio)
 
@@ -298,6 +314,7 @@ export function createRuntime(options: RuntimeOptions): ContainerRuntime {
         const key = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
         if (seen.has(key)) return
         seen.add(key)
+        options.onFrameError?.(error)
         console.error(`[oj] ${what} threw; it keeps running, and this error is said once:`, error)
     }
     // A copy, so a callback that unsubscribes itself or adds another mid-phase
@@ -366,11 +383,11 @@ export function createRuntime(options: RuntimeOptions): ContainerRuntime {
         oj: oj as OjRuntime,
         input,
 
+        holdFirstDraw,
+
         beginFrame(dtSeconds: number, realSeconds: number = dtSeconds) {
             if (hold === "holding") {
-                heldFor += realSeconds
-                if (pending() > 0 && heldFor < FIRST_DRAW_CAP) return
-                endHold()
+                if (holdFirstDraw(realSeconds)) return
                 // The first frame is a normal one, not the time held.
                 dtSeconds = realSeconds = 1 / 60
             }

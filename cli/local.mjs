@@ -13,6 +13,7 @@ import http from "node:http"
 import os from "node:os"
 import path from "node:path"
 import { containerBoot } from "../host/boot.mjs"
+import { APART, BESIDE_PAGE, besideFrame } from "../host/beside.mjs"
 import { gameCsp } from "../host/csp.mjs"
 import { contentTypeOf, leftAsPointer, resolveAsset } from "./assets.mjs"
 import { DEFAULT_SITE } from "./site.mjs"
@@ -134,19 +135,61 @@ const RECORD_PIPELINES = "globalThis.__ojRecordPipelines = true\n"
 // It asks no host that does not say so: an older one's 404 is a console error.
 const SERVES_PIPELINES = "globalThis.__ojGameSets = true\n"
 
-function hostPage(manifest, { light = false, record = false } = {}) {
-    const boot = containerBoot({
-        runtime: "/runtime",
-        manifest,
-        bundle: `function bundle() {
+const BUNDLE = `function bundle() {
     return fetch("/bundle.js?v=" + Date.now()).then((r) => {
         if (!r.ok) throw new Error("bundle " + r.status)
         return r.text()
     })
-}`,
-        report: `function report(type, payload) {
+}`
+const REPORT = `function report(type, payload) {
     console.log(type === "ready" ? "[oj-local] ready " + payload.ms : "[oj-local] error " + payload.message)
-}`,
+}`
+
+/**
+ * The page `ojplay run --watch` opens: the cart in one of two frames, so a save's new code starts
+ * beside the running cart and takes over without stopping it (host/beside.mjs). It answers the
+ * command line's words itself, since the cart is in a document this one cannot reach into.
+ */
+function watchPage(manifest) {
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(manifest.name ?? "oj")}</title>
+<style>html, body { margin: 0; height: 100%; background: #14181d; overflow: hidden; overscroll-behavior: none; }</style>
+</head>
+<body>
+<script>${BUNDLE}
+${REPORT}
+${BESIDE_PAGE}
+const beside = makeBeside({
+    frame: "/cart", into: document.body, origin: location.origin,
+    hear: (type, payload) => { if (type === "console") (console[payload.level] || console.log).call(console, payload.text) },
+})
+let frames = 0
+requestAnimationFrame(function count() { frames++; requestAnimationFrame(count) })
+globalThis.__ojLocal = {
+    frame: () => frames,
+    saving: () => beside.saving(),
+    failed: (message) => beside.failed(message),
+    pipelines: async () => JSON.stringify(await beside.ask("pipelines")),
+    async reload(keepState) {
+        try { report("ready", { ms: await beside.swap(await bundle(), keepState) }) }
+        catch (e) { report("error", { message: e.message }) }
+    },
+}
+bundle().then((source) => beside.first(source)).then((ms) => report("ready", { ms }), (e) => report("error", { message: e.message }))
+</script>
+</body>
+</html>`
+}
+
+function hostPage(manifest, { light = false, record = false, beside = null } = {}) {
+    const boot = containerBoot({
+        runtime: "/runtime",
+        manifest,
+        ...(beside !== null ? { bundle: besideFrame({ host: beside }), report: "" } : { bundle: BUNDLE, report: REPORT }),
         ...(light ? { light: LIGHT_RECORDER } : {}),
     })
     return `<!doctype html>
@@ -169,7 +212,7 @@ function hostPage(manifest, { light = false, record = false } = {}) {
 // What the command line calls to swap in a new build without reloading the
 // 14 MB behind it. Reports the way the boot does. With keepState the cart goes on from its
 // state where the new code still fits it; an engine from before 1.14.1 starts it over.
-globalThis.__ojLocal = {
+${beside !== null ? "" : `globalThis.__ojLocal = {
     async reload(keepState) {
         const source = await bundle()
         if (keepState && globalThis.__ojPlay && globalThis.__ojPlay.keepStateOnSwap) globalThis.__ojPlay.keepStateOnSwap()
@@ -184,7 +227,7 @@ globalThis.__ojLocal = {
     lightFile: lightFileSaid,` : ""}${record ? `
     // The game's pipeline set as JSON, or "null" before the container has one.
     pipelines: () => JSON.stringify(globalThis.__ojPrewarm && globalThis.__ojPrewarm.recorded ? globalThis.__ojPrewarm.recorded() : null),` : ""}
-}
+}`}
 </script>
 </body>
 </html>`
@@ -205,9 +248,10 @@ const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "
  * container records the game's pipelines (RECORD_PIPELINES). `pipelines` is
  * asked for a game's set by its container key, and answers its gzipped bytes or
  * null, which is served as the game's origin serves it, at
- * /pipelines/<key>.json.gz.
+ * /pipelines/<key>.json.gz. With `watching`, the page at / holds the cart in a frame at /cart
+ * (watchPage).
  */
-export function serve({ runtime, root, manifest, bundle, site = DEFAULT_SITE, port = 0, refused = () => {}, fetchStreaming = null, light = false, record = false, pipelines = null }) {
+export function serve({ runtime, root, manifest, bundle, site = DEFAULT_SITE, port = 0, refused = () => {}, fetchStreaming = null, light = false, record = false, pipelines = null, watching = false }) {
     // When the browser first asked for the page, so a navigate that times out
     // can say whether the page was ever asked for, rather than leave a slow
     // machine, a slow server and a stuck browser reading the same.
@@ -219,6 +263,17 @@ export function serve({ runtime, root, manifest, bundle, site = DEFAULT_SITE, po
     const server = http.createServer(async (req, res) => {
         const url = decodeURIComponent((req.url ?? "/").split("?")[0])
         const send = (code, body, type) => { res.writeHead(code, { "content-type": type, "cache-control": "no-store" }); res.end(body) }
+        if (watching && url === "/cart") {
+            const own = `http://127.0.0.1:${server.address().port}`
+            // Framed by the page beside it, which on the site is the site.
+            const csp = gameCsp(site).replace(/frame-ancestors [^;]+/, "frame-ancestors 'self'")
+            res.writeHead(200, { "content-type": TYPES[".html"], "cache-control": "no-store", "content-security-policy": csp, ...(/[?]apart$/.test(req.url) ? APART : {}) })
+            return res.end(hostPage(manifest, { record, beside: own }))
+        }
+        if (url === "/" && watching) {
+            pageAskedAt ??= Date.now()
+            return send(200, watchPage(manifest), TYPES[".html"])
+        }
         if (url === "/") {
             pageAskedAt ??= Date.now()
             res.writeHead(200, { "content-type": TYPES[".html"], "cache-control": "no-store", "content-security-policy": gameCsp(site) })

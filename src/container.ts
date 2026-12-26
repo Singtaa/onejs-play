@@ -31,5 +31,8 @@ export type { OjRuntime, ContainerRuntime, RuntimeOptions, TimeState } from "./r
 export { createContainerInput } from "./input"
 export type { ContainerInput, InputSink, PointerLockHost } from "./input"
 
+export { tapInput, giveInput, Missed } from "./beside"
+export type { FrameRun, InputCall, InputTap, Left } from "./beside"
+
 export { createDomInputAdapter, hasDom } from "./adapter"
 export type { DomInputOptions } from "./adapter"

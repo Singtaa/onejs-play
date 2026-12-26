@@ -82,7 +82,8 @@ function load(src) {
 ;(function deferAudioUntilGesture() {
     const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext
     if (!Ctx || !Ctx.prototype || typeof Ctx.prototype.resume !== "function") return
-    const EVENTS = ["pointerdown", "mousedown", "touchstart", "keydown"]
+    // The last is a host's own word that the gesture came in another of its documents (beside.mjs).
+    const EVENTS = ["pointerdown", "mousedown", "touchstart", "keydown", "oj-gesture"]
     const realResume = Ctx.prototype.resume
     const waiting = new Set()
     let activated = false
@@ -197,12 +198,20 @@ function startGame(source) {
 
         say("starting")
         const source = await arriving
+        const empty = source === null
 
         // The container installs __ojPlay once its own app has run.
         const until = Date.now() + 15000
         while (typeof globalThis.__ojPlay === "undefined") {
             if (Date.now() > until) throw new Error("container never became ready")
             await new Promise((r) => setTimeout(r, 50))
+        }
+
+        // No game yet: a container kept ready for the next one (beside.mjs).
+        if (empty) {
+            status && status.remove()
+            report("empty", {})
+            return
         }
 
         const ms = startGame(source)

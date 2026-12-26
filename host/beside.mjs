@@ -1,0 +1,352 @@
+/**
+ * Two documents for one cart, so its new code can start while its old code runs.
+ *
+ * A cart's start is one long piece of work on its document's thread, and nothing in that document
+ * moves until it is done: a save in `ojplay run --watch` stopped the cheese game for half a second
+ * (26 Dec 2026), all of it the cart building its own shop. So the page holds two frames, each with
+ * a container. One shows the cart. A save starts the new code in the other, from the state the
+ * running cart leaves, and when it has caught up the two change places (src/beside.ts has how).
+ *
+ * TWO DOCUMENTS OF ONE ORIGIN SHARE ONE THREAD, unless exactly one of them is served with
+ * `Document-Isolation-Policy: isolate-and-credentialless` (Chrome 137): then each has its own
+ * process, and their storage is still one. With the header on both they share a thread again
+ * (measured both ways: 500 ms of work in one cost the other 483 ms, or nothing). So the second
+ * frame's address ends in `?apart`, and only that one is served with it. A browser without the
+ * header says so (`apart` below), and the page swaps in place as it always did.
+ *
+ * Like the boot (boot.mjs), these are source text a document inlines, since `ojplay run` and the
+ * site's editor both need them.
+ */
+
+/** The header for the frame at `?apart`, and only for that one. */
+export const APART = { "document-isolation-policy": "isolate-and-credentialless" }
+
+/** How long the old sound takes to leave and the new one to arrive, in seconds. */
+const FADE = 0.06
+
+/**
+ * What a frame runs, before the boot script. It gives the boot `bundle` and `report`, and takes
+ * the page's words. `host` is the page's origin.
+ *
+ * Unity connects every sound to `audioContext.destination`, so a volume of ours stands there: a
+ * cart nobody sees yet is silent, and a swap is a short crossfade, whatever volumes the cart sets.
+ */
+export function besideFrame({ host }) {
+    return String.raw`
+const HOST = ${JSON.stringify(host)}
+const tell = (type, payload = {}) => parent.postMessage({ source: "oj-frame", type, payload }, HOST)
+const volumes = new Set()
+let audible = false
+;(function volumeBeforeTheSpeakers() {
+    const Ctx = globalThis.AudioContext
+    if (!Ctx) return
+    const own = Object.getOwnPropertyDescriptor(globalThis.BaseAudioContext.prototype, "destination")
+    Object.defineProperty(Ctx.prototype, "destination", { configurable: true, get() {
+        const real = own.get.call(this)
+        if (!this.__ojVolume) {
+            const volume = this.createGain()
+            volume.gain.value = audible ? 1 : 0
+            volume.connect(real)
+            Object.defineProperty(this, "__ojVolume", { value: volume })
+            volumes.add(volume)
+        }
+        return this.__ojVolume
+    } })
+})()
+/* Along a quarter circle, so the two together are as loud as either: they are the same sounds, not in step. */
+const RISE = Float32Array.from({ length: 33 }, (_, i) => Math.sin(i / 32 * Math.PI / 2))
+const FALL = RISE.slice().reverse()
+function sound(on) {
+    if (audible === on) return
+    audible = on
+    for (const volume of volumes) {
+        volume.gain.cancelScheduledValues(0)
+        volume.gain.setValueCurveAtTime(on ? RISE : FALL, volume.context.currentTime, ${FADE})
+    }
+}
+
+/* Files on their way, so the new code's first frame has what it asked for as it started. */
+let asked = 0
+let quietSince = 0
+let counting = false
+;(function countFetches() {
+    const real = globalThis.fetch
+    globalThis.fetch = function (...args) {
+        if (!counting) return real.apply(this, args)
+        asked++
+        const done = () => { asked--; quietSince = performance.now() }
+        const answer = real.apply(this, args)
+        // Until the body is in, not only the headers, for a reader that takes it whole.
+        answer.then((r) => { const copy = r.body ? r.clone().arrayBuffer() : Promise.resolve(); copy.then(done, done) }, done)
+        return answer
+    }
+})()
+/* Two screen refreshes after the last file, since what is made of it is made then. */
+const QUIET = 40
+/* A cart that goes on asking (a room, a poll) is not waited for longer than this. */
+const QUIET_CAP = 4000
+
+let first = null
+const given = new Promise((ok) => { first = ok })
+function bundle() { return given }
+function report(type, payload) {
+    const play = globalThis.__ojPlay
+    tell(type, { ...payload, apart: globalThis.crossOriginIsolated === true, beside: !!(play && play.beside) })
+}
+
+/* The first error since new code was started: what is wrong with it, if it does not run. */
+let wrong = null
+for (const level of ["error", "warn", "info", "log"]) {
+    const real = console[level]
+    console[level] = function (...args) {
+        real.apply(console, args)
+        const text = args.map((a) => a instanceof Error ? a.stack || a.message : typeof a === "string" ? a : (() => { try { return JSON.stringify(a) } catch { return String(a) } })()).join(" ")
+        if (level === "error") wrong ??= text
+        tell("console", { level, text })
+    }
+}
+addEventListener("error", (e) => tell("console", { level: "error", text: e.error && e.error.stack || e.message }))
+addEventListener("unhandledrejection", (e) => tell("console", { level: "error", text: "Uncaught (in promise) " + (e.reason && e.reason.stack || e.reason) }))
+
+const words = {
+    /* The first game, or null for a container kept ready. */
+    first({ source }) { audible = source !== null; first(source) },
+    leave() {
+        const left = __ojPlay.beside.leave((frame) => tell("frames", { frames: [frame] }))
+        tell("left", { left, touched: !!(navigator.userActivation && navigator.userActivation.hasBeenActive), focused: document.hasFocus() })
+    },
+    stay() { __ojPlay.beside.stay() },
+    start({ source, left, touched }) {
+        if (touched) dispatchEvent(new Event("oj-gesture"))
+        const began = performance.now()
+        quietSince = began
+        counting = true
+        wrong = null
+        const flush = globalThis.__ojApi && globalThis.__ojApi.flushSync
+        const hear = {
+            quiet: () => performance.now() - began > QUIET_CAP || (asked === 0 && performance.now() - quietSince > QUIET),
+            onLive: () => { counting = false; tell("live") },
+            onBroken: (message) => tell("broken", { message: (wrong ?? message).split("\n")[0] }),
+        }
+        const hand = () => __ojPlay.beside.start(source, manifest, left, hear)
+        const ms = typeof flush === "function" ? flush(hand) : hand()
+        if (ms < 0) tell("broken", { message: (wrong ?? "the cart failed to start").split("\n")[0] })
+        else tell("started", { ms })
+    },
+    frames({ frames }) {
+        // Once this one is shown the focus is here, and the old document letting go of its keys is only that.
+        if (audible) for (const frame of frames) frame.calls = frame.calls.filter(([name]) => name !== "blur")
+        __ojPlay.beside.take(frames)
+    },
+    shown({ focus }) { sound(true); if (focus) { focus_(); canvas.focus() } },
+    hidden() { sound(false) },
+    end() { __ojPlay.beside.end() },
+    /* Another build in this same document, for a browser with one thread for both. */
+    swap({ source, keepState }) {
+        if (keepState && __ojPlay.keepStateOnSwap) __ojPlay.keepStateOnSwap()
+        if (globalThis.__ojPrewarm && globalThis.__ojPrewarm.mark) globalThis.__ojPrewarm.mark("swap")
+        const ms = startGame(source)
+        tell("swapped", { ms })
+    },
+    ask({ id, name }) { tell("answer", { id, value: name === "pipelines" && globalThis.__ojPrewarm && globalThis.__ojPrewarm.recorded ? globalThis.__ojPrewarm.recorded() : null }) },
+}
+const focus_ = () => { try { window.focus() } catch {} }
+addEventListener("message", (e) => {
+    if (e.source !== parent || e.origin !== HOST) return
+    const message = e.data
+    if (!message || message.source !== "oj-host" || !Object.prototype.hasOwnProperty.call(words, message.type)) return
+    words[message.type](message.payload || {})
+})
+tell("here")
+`
+}
+
+/**
+ * What the page runs: `makeBeside({ frame, into, origin, hear, bar })`, which opens the frames and
+ * answers `{ first, saving, swap, failed, ask }`.
+ *
+ * `frame` is the address of the first frame, and with `?apart` of the second, `origin` theirs, `into` the element they go in, and
+ * `hear(type, payload)` gets what the shown cart says ("ready", "error", "console").
+ *
+ * The bar fills while new code gets ready, over the longest time of the last few swaps, so it seldom
+ * has to wait short of the end. It moves by a transform the browser runs off the page's thread,
+ * though the page's thread has nothing to do here either.
+ */
+export const BESIDE_PAGE = String.raw`
+function makeBeside({ frame, into, origin, hear, bar = true }) {
+    const LONGEST = 20000
+    let shown = null
+    let spare = null
+    const took = [500]
+    let line = Promise.resolve()
+    let began = 0
+
+    const strip = document.createElement("div")
+    strip.style.cssText = "position:absolute;left:0;top:0;width:100%;height:6px;z-index:10;pointer-events:none;overflow:hidden;opacity:0;background:rgba(0,0,0,0.45)"
+    const fill = document.createElement("div")
+    fill.style.cssText = "width:100%;height:100%;background:#ffd65c;transform:scaleX(0);transform-origin:0 50%;will-change:transform"
+    strip.append(fill)
+    const note = document.createElement("pre")
+    note.style.cssText = "position:absolute;left:0;right:0;top:0;margin:0;padding:10px 14px;z-index:11;pointer-events:none;display:none;max-height:45%;overflow:hidden;white-space:pre-wrap;background:rgba(40,12,12,0.92);color:#ffd9d3;font:12px/1.5 ui-monospace,Menlo,monospace"
+    into.append(strip, note)
+
+    function fillBar() {
+        began = performance.now()
+        note.style.display = "none"
+        if (!bar) return
+        for (const a of [...strip.getAnimations(), ...fill.getAnimations()]) a.cancel()
+        strip.style.opacity = "1"
+        fill.animate([{ transform: "scaleX(0)", background: "#ffd65c" }, { transform: "scaleX(0.95)", background: "#ffd65c" }], { duration: Math.max(...took), easing: "linear", fill: "forwards" })
+    }
+    function fullBar() {
+        if (began === 0) return
+        took.push(Math.min(4000, Math.max(200, performance.now() - began)))
+        if (took.length > 4 || took[0] === 500) took.shift()
+        began = 0
+        if (!bar) return
+        for (const a of fill.getAnimations()) a.cancel()
+        fill.style.transform = "scaleX(1)"
+        fill.animate([{ background: "#ffffff" }, { background: "#ffd65c" }], { duration: 150 })
+        strip.style.opacity = "0"
+        strip.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: "ease-in" })
+    }
+    function failed(message) {
+        began = 0
+        for (const a of [...strip.getAnimations(), ...fill.getAnimations()]) a.cancel()
+        strip.style.opacity = "0"
+        note.textContent = message
+        note.style.display = "block"
+    }
+
+    /* One frame. Its words are awaited by name, or go to the page. */
+    function open(source, address) {
+        const element = document.createElement("iframe")
+        element.allow = "autoplay; fullscreen; gamepad; clipboard-write; web-share"
+        element.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;z-index:1"
+        element.src = address
+        into.append(element)
+        const waiting = []
+        const made = {
+            element, apart: false, beside: false, frames: null,
+            say: (type, payload = {}) => element.contentWindow.postMessage({ source: "oj-host", type, payload }, origin),
+            next: (...types) => new Promise((ok, no) => {
+                const wait = { types, ok, timer: setTimeout(() => { waiting.splice(waiting.indexOf(wait), 1); no(new Error("the cart did not answer " + types.join(" or ") + " in " + LONGEST / 1000 + " s")) }, LONGEST) }
+                waiting.push(wait)
+            }),
+            close() { removeEventListener("message", listen); element.remove() },
+        }
+        function listen(e) {
+            if (e.source !== element.contentWindow || e.origin !== origin || !e.data || e.data.source !== "oj-frame") return
+            const { type, payload } = e.data
+            if (type === "here") made.say("first", { source })
+            if (type === "ready" || type === "empty") { made.apart = payload.apart; made.beside = payload.beside }
+            if (type === "frames") { if (made.frames) made.frames(payload); return }
+            if (type === "console") return hear(type, payload)
+            const wait = waiting.find((w) => w.types.includes(type))
+            if (wait) { waiting.splice(waiting.indexOf(wait), 1); clearTimeout(wait.timer); wait.ok({ type, ...payload }) }
+        }
+        addEventListener("message", listen)
+        return made
+    }
+    /*
+     * Where a frame is: "shown", "under" it, or "ready", over it and too faint to see. A frame of
+     * another process that is wholly covered is not drawn, and Chrome then gives it one refresh a
+     * second, so new code that waited covered would come in a second late (measured 1,017 ms).
+     */
+    const put = (made, where) => {
+        const style = made.element.style
+        style.zIndex = where === "ready" ? 3 : where === "shown" ? 2 : 1
+        style.opacity = where === "ready" ? "0.002" : "1"
+        style.pointerEvents = where === "shown" ? "auto" : "none"
+    }
+
+    /* The container kept ready behind the one that shows. */
+    let alone = false
+    function keepSpare() {
+        if (alone || spare !== null || shown === null) return
+        if (!shown.beside) { alone = true; return }
+        const made = open(null, frame + "?apart")
+        put(made, "under")
+        spare = made
+        made.up = made.next("empty", "error").then(({ type }) => type === "empty" && made.apart, () => false).then((ready) => {
+            if (!ready) { alone = true; spare = null; made.close() }
+            return ready
+        })
+    }
+
+    async function inPlace(source, keepState) {
+        const answer = shown.next("swapped")
+        shown.say("swap", { source, keepState })
+        const { ms } = await answer
+        if (ms < 0) throw new Error("the cart failed to start")
+        return ms
+    }
+
+    async function swapNow(source, keepState) {
+        if (began === 0) fillBar()
+        const from = began
+        keepSpare()
+        const next = spare
+        if (next === null || !keepState || !(await next.up)) return inPlace(source, keepState)
+        const old = shown
+        const leaving = old.next("left")
+        old.say("leave")
+        const { left, touched, focused } = await leaving
+        if (left === null) return inPlace(source, keepState)
+        old.frames = (payload) => next.say("frames", payload)
+        put(next, "ready")
+        try {
+            const outcome = next.next("live", "broken")
+            next.say("start", { source, left, touched })
+            const { type, message } = await outcome
+            if (type === "broken") throw new Error(message)
+        } catch (error) {
+            old.frames = null
+            put(next, "under")
+            old.say("stay")
+            next.say("end")
+            throw error
+        }
+        put(next, "shown")
+        put(old, "under")
+        const focus = focused || document.activeElement === old.element
+        if (focus) next.element.focus()
+        next.say("shown", { focus })
+        old.say("hidden")
+        shown = next
+        spare = old
+        // The old picture and sound are gone by then. Its keys went over with the focus.
+        setTimeout(() => { old.frames = null; old.say("end") }, 150)
+        old.up = Promise.resolve(true)
+        return Math.round(performance.now() - from)
+    }
+
+    return {
+        /** The cart's first start. Resolves to its ms. */
+        async first(source) {
+            shown = open(source, frame)
+            put(shown, "shown")
+            const { type, ms, message } = await shown.next("ready", "error")
+            if (type === "error") throw new Error(message)
+            setTimeout(keepSpare, 500)
+            return ms
+        },
+        /** A save has been seen, and its build is on its way: the bar starts. */
+        saving() { fillBar() },
+        /** Swaps new code in. One at a time; resolves to the ms it took, from the save when saving() was called. */
+        swap(source, keepState = true) {
+            const mine = line.then(() => swapNow(source, keepState))
+            line = mine.then(fullBar, (error) => failed(error.message))
+            return mine
+        },
+        /** The build or the start failed: says so over the cart, which runs on. */
+        failed,
+        /** Asks the shown cart's frame for something it holds ("pipelines"). */
+        async ask(name) {
+            const answer = shown.next("answer")
+            shown.say("ask", { name })
+            return (await answer).value
+        },
+    }
+}
+`

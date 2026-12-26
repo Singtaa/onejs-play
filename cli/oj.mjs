@@ -291,7 +291,7 @@ async function main() {
             return typecheck(root)
         case "run": {
             const headed = flags.headed === true
-            const game = await start(root, { headless: !headed, gpu: flags.gpu === true, sound: flags.sound === true, window: size, runtime: flags.runtime && String(flags.runtime), port: flags.port === undefined ? 0 : Number(flags.port), say })
+            const game = await start(root, { headless: !headed, gpu: flags.gpu === true, sound: flags.sound === true, window: size, runtime: flags.runtime && String(flags.runtime), port: flags.port === undefined ? 0 : Number(flags.port), watching: flags.watch === true, say })
             // Each distinct line once: Unity repeats its AudioContext warning
             // on every frame until a gesture.
             const seen = new Set()
