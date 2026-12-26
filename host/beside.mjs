@@ -297,7 +297,10 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
     hold.style.cssText = "position:absolute;inset:0;z-index:0"
     into.append(hold)
     // Given the keys, this document hands them on: the frame it gave them to last may lie underneath, and a frame that is the active one already takes them only after a blur.
-    addEventListener("focus", () => { if (shown !== null) { shown.element.blur(); shown.element.focus() } })
+    // A moment later, and only if the keys are still here: the browser is not done giving them to this document while it says so, and a frame given them then loses them again.
+    let keys = false
+    addEventListener("blur", () => { keys = false })
+    addEventListener("focus", () => { keys = true; setTimeout(() => { if (keys && shown !== null) { shown.element.blur(); shown.element.focus() } }) })
     const held = () => document.pointerLockElement === hold
     const tellLock = (refused) => { if (shown !== null) shown.say("locked", { on: held(), refused }) }
     document.addEventListener("pointerlockchange", () => tellLock(false))

@@ -310,7 +310,18 @@ describe("the keys", () => {
     it("go to the cart that shows when they come back to the page", async () => {
         await typingBeside(true)
         for (const fn of listeners.focus!) fn({})
+        // Not yet: given on from within the event, the browser takes them away again (beside-keys.e2e.test.ts).
+        expect(active).toBe(frames[0]!.element)
+        vi.advanceTimersByTime(1)
         expect(active).toBe(frames[1]!.element)
+    })
+
+    it("are left alone when they went on at once, to a cart that was clicked", async () => {
+        await typingBeside(true)
+        for (const fn of listeners.focus!) fn({})
+        for (const fn of listeners.blur!) fn({})
+        vi.advanceTimersByTime(1)
+        expect(active).toBe(frames[0]!.element)
     })
 
     it("are the new cart's in a page of its own, though the save was made in another window", async () => {

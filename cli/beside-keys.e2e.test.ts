@@ -1,0 +1,109 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
+import { launch } from "./chrome.mjs"
+import { APART, BESIDE_PAGE } from "../host/beside.mjs"
+
+/**
+ * Who has the keys in a real browser, when a page (the site's editor) holds the page that holds the two copies of
+ * a cart. Three documents pass them on, two or three in processes of their own, and no fake of ours knows when
+ * the browser is done giving them. The carts are stand-ins without an engine that answer the host's words.
+ */
+const CART = `<body style="margin:0"><canvas id="canvas" tabindex="-1" style="width:100%;height:100vh;display:block"></canvas><script>
+const tell = (type, payload = {}) => parent.postMessage({ source: "oj-frame", type, payload }, location.origin)
+addEventListener("focus", () => { if (document.activeElement === null || document.activeElement === document.body) canvas.focus() })
+canvas.onmousedown = () => canvas.focus()
+addEventListener("message", ({ data: { source, type, payload } }) => {
+    if (source !== "oj-host") return
+    if (type === "first") tell(payload.source === null ? "empty" : "ready", { ms: 1, apart: location.search.includes("apart"), beside: true })
+    if (type === "ask") tell("answer " + payload.name, { value: payload.name === "drawn" ? null : false })
+    if (type === "leave") tell("left", { left: { state: "s", now: 1, held: [] }, touched: true, focused: document.hasFocus() })
+    if (type === "start") { tell("started", { ms: 1 }); tell("live") }
+    if (type === "shown" && payload.focus) { window.focus(); canvas.focus() }
+})
+tell("here")
+</script>`
+const HOLDER = `<body style="margin:0"><script>${BESIDE_PAGE}
+const beside = makeBeside({ frame: "/cart", apart: "/cart?apart", into: document.body, hear() {} })
+beside.first("one").then(() => { globalThis.up = true })
+</script>`
+
+type Session = { method?: string, params: { sessionId: string } }
+let browser: any, server: http.Server
+const sessions: string[] = []
+const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms))
+async function run(session: string, expression: string) {
+    const { result, exceptionDetails } = await browser.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, session)
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
+    return result.value
+}
+/** The session of the document at an address: a frame in a process of its own is attached before it has one. */
+async function sessionOf(address: string): Promise<string> {
+    for (let i = 0; i < 100; i++) {
+        for (const id of sessions) if (await run(id, "location.pathname + location.search").catch(() => "") === address) return id
+        await wait(100)
+    }
+    throw new Error("no document of its own at " + address)
+}
+/** Which of the two carts has the keys: 0, 1, or none. */
+async function keys(holder: string, second: string | null) {
+    await wait(250)
+    const has = "document.hasFocus() && document.activeElement === document.getElementById('canvas')"
+    const first = await run(holder, `frames[0].eval(${JSON.stringify(has)})`)
+    const other = second !== null && await run(second, has)
+    return first && other ? "both" : first ? 0 : other ? 1 : "none"
+}
+async function click(x: number, y: number) {
+    for (const type of ["mousePressed", "mouseReleased"]) await browser.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 })
+}
+
+describe("the keys, in a browser", () => {
+    beforeAll(async () => {
+        server = http.createServer((request, response) => {
+            const headers: Record<string, string> = { "content-type": "text/html" }
+            if (request.url === "/cart?apart") Object.assign(headers, APART)
+            response.writeHead(200, headers)
+            if (request.url!.startsWith("/cart")) response.end(CART)
+            else if (request.url === "/holder") response.end(HOLDER)
+            // Another site than the frame's, as the editor's page is.
+            else response.end(`<input id="code"><iframe id="game" src="http://127.0.0.1:${(server.address() as AddressInfo).port}/holder" style="display:block;width:600px;height:400px;border:0"></iframe>`)
+        }).listen(0)
+        await new Promise((ok) => server.once("listening", ok))
+        browser = await launch({ window: [800, 600] })
+        const receive = browser.receive.bind(browser)
+        const attach = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }
+        browser.receive = (message: Session) => {
+            if (message.method !== "Target.attachedToTarget") return receive(message)
+            sessions.push(message.params.sessionId)
+            browser.send("Target.setAutoAttach", attach, message.params.sessionId).catch(() => {})
+        }
+        await browser.send("Target.setAutoAttach", attach)
+        await browser.navigate(`http://localhost:${(server.address() as AddressInfo).port}/`)
+    }, 120_000)
+    afterAll(async () => { await browser?.close(); server?.close() })
+
+    it("go to the cart on screen and to nothing else, before and after new code comes in", async () => {
+        const holder = await sessionOf("/holder")
+        for (let i = 0; i < 100 && !await run(holder, "globalThis.up === true"); i++) await wait(100)
+        const give = () => browser.eval("game.focus()"), type = () => browser.eval("game.blur(); code.focus()")
+
+        await give()
+        expect(await keys(holder, null)).toBe(0)
+        await run(holder, "beside.swap('two').then(() => 1)")
+        const second = await sessionOf("/cart?apart")
+        expect(await keys(holder, second)).toBe(1)
+
+        await type()
+        expect(await keys(holder, second)).toBe("none")
+        await run(holder, "beside.swap('three').then(() => 1)")
+        expect(await keys(holder, second)).toBe("none")
+        expect(await browser.eval("document.activeElement === code")).toBe(true)
+        await give()
+        expect(await keys(holder, second)).toBe(0)
+
+        await type()
+        await run(holder, "beside.swap('four').then(() => 1)")
+        await click(300, 200)
+        expect(await keys(holder, second)).toBe(1)
+    }, 60_000)
+})
