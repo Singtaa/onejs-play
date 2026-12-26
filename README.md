@@ -1158,6 +1158,28 @@ a screenshot lands in `.oj/failed.png`; call `shot(file)` for one otherwise.
 copy from. With no script, `ojplay test` lets the cart run `--for` seconds
 (default 2) and applies the same checks.
 
+**`ojplay film` makes a video of a cart, every frame of it.** A recording of the
+screen drops what the machine is too slow for. Here the page's clock
+(`cli/film-page.mjs`, the document's first script) goes one frame a step:
+`performance.now`, `Date`, timers and `requestAnimationFrame` are all its own, so
+Unity, the cart and its animations move exactly 1/60 s however long a frame takes
+to draw. The next step waits until the picture is with ffmpeg, which has to be
+installed. The sound is the cart's own audio graph rendered up to the same clock,
+since an `AudioContext` in that page is an `OfflineAudioContext`: a sound is heard
+in the frame that played it. Music streamed through a media element is not, since
+such a graph does not take one.
+
+The script is a test script, and the same one runs under `ojplay test`: `wait`,
+`press`, `click`, `drag` and `until` take the cart's time, `step(n)` is exactly n
+frames, and `cut(fn)` leaves out what `fn` does (a menu, a load). The cart starts
+over once its files are here, so a film begins at its first frame.
+`--from` and `--to` keep a stretch of the script's play; the rest runs without
+being kept, as fast as the machine goes. While a cart waits for its programs
+to compile it stands still, and that time is nobody's frame. Exit 0 with a film, 1
+on a console error or a script that failed, 3 when no frame was filmed.
+`cli/film.e2e.test.ts` films a cart that shows its own frame number and reads
+every one back out of the video, with the ticks it played.
+
 **`ojplay bake` writes the light files a cart names.** It runs the cart on
 this machine's GPU with the page given a light host (`LIGHT_RECORDER` in
 `cli/local.mjs`, handed to the container by `host/boot.mjs` before the cart

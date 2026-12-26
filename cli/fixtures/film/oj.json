@@ -1,0 +1,6 @@
+{
+    "schema": 1,
+    "runtime": "1.0.0",
+    "name": "Film Fixture",
+    "entry": "index.tsx"
+}

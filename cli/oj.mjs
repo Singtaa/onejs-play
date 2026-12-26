@@ -10,6 +10,7 @@
  *   ojplay typecheck        tsc --noEmit against the same oj the site builds with
  *   ojplay run              build, then run the cart in the real container in a local Chrome
  *   ojplay test <script>    run, then drive the cart from a script that reads, clicks and asserts
+ *   ojplay film [script]    run, and make a video of it, every frame and its sound
  *   ojplay bake [script]    run, and write the light files the cart's scene.bake(name) calls baked here
  *   ojplay status           what the site is running: head, live, why they differ, and each branch's preview
  *   ojplay list             every cart on the account
@@ -36,6 +37,7 @@ import { start, stop, watch, runScript, loadScript } from "./run.mjs"
 import { keepRecorded, sendSets } from "./pipelines.mjs"
 import { Closing } from "./closing.mjs"
 import { bake } from "./bake.mjs"
+import { film } from "./film.mjs"
 import { describeRowProblems } from "./rows.mjs"
 import { init } from "./init.mjs"
 import { filterProcess, prePush, setupStore } from "./store.mjs"
@@ -90,6 +92,15 @@ const HELP = `usage: ${COMMAND} <command> [options]
                           line or crowded
                           --headed, --window, --for, --gpu, --port as above; with no --window, the
                           size the script exports as export const window = [w, h]
+  film [script.mjs]     make a video of the cart, every frame of it and its sound, however slowly this
+                          machine draws; needs ffmpeg. The script is a test script: its waits,
+                          clicks and presses take the cart's time, and cart.cut(fn) leaves out
+                          what fn does. With no script, films --for seconds (default 5)
+                          --out <file>    where the video goes (default .oj/film.mp4)
+                          --from, --to <s> only this stretch of the script's play
+                          --fps <n>       frames a second (default 60)
+                          --window <w,h>  the picture's size (default: the script's own, or 1920,1080)
+                          --minutes <n>   the most of the cart's time a film may run (default 5)
   bake [script.mjs]     run the cart on this machine's GPU (with a script, drive it first, as test
                           does), wait for every scene.bake(name) to end, and write each light file
                           baked here into the cart; print each name, its size and how long it took.
@@ -153,7 +164,7 @@ const OWN_RUNS = ["theme"]
 /** What git runs, set up by init (cli/store.mjs); never typed. */
 const GIT_RUNS = ["filter-process", "pre-push"]
 
-const COMMANDS = ["init", "add", "update", "remove", "build", "typecheck", "run", "test", "bake", "list", "status", "push", "new", "clone", "login", "logout", "runtime", "help", ...OWN_RUNS, ...GIT_RUNS]
+const COMMANDS = ["init", "add", "update", "remove", "build", "typecheck", "run", "test", "film", "bake", "list", "status", "push", "new", "clone", "login", "logout", "runtime", "help", ...OWN_RUNS, ...GIT_RUNS]
 
 const say = (line) => console.error(`[${BIN}] ${line}`)
 
@@ -194,7 +205,7 @@ async function main() {
 
     // What oj.json uses and .oj/carts lacks (a fresh clone, or an edit by
     // hand), fetched before anything builds it.
-    if (["build", "typecheck", "run", "test", "bake"].includes(command) && placeOf(root) === "cart") {
+    if (["build", "typecheck", "run", "test", "film", "bake"].includes(command) && placeOf(root) === "cart") {
         const fetched = await fetchUsed(root)
         if (fetched.length > 0) {
             say(`fetched ${fetched.join(", ")} into .oj/carts`)
@@ -383,6 +394,15 @@ async function main() {
             } finally {
                 await closeRun(game, { record: signalled === null })
             }
+        }
+        case "film": {
+            const number = (flag) => flags[flag] === undefined ? undefined : Number(flags[flag])
+            return film(root, {
+                script: args[0], seconds: number("for"), from: number("from"), to: number("to"), fps: number("fps"), minutes: number("minutes"),
+                out: flags.out && path.resolve(String(flags.out)),
+                say,
+                options: { headless: flags.headed !== true, window: size, runtime: flags.runtime && String(flags.runtime) },
+            })
         }
         case "bake":
             return bake(root, {

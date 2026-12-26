@@ -185,7 +185,7 @@ export class Game {
         const from = this.pointer ?? to
         for (let i = 1; i <= steps; i++) {
             await this.browser.mouse("mouseMoved", from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps)
-            await sleep(16)
+            await this.wait(16)
         }
         this.pointer = to
     }
@@ -195,7 +195,7 @@ export class Game {
         const p = { x, y }
         await this.browser.mouse("mouseMoved", p.x, p.y)
         await this.pointerEdge("mousePressed", p.x, p.y)
-        await sleep(70)
+        await this.wait(70)
         await this.pointerEdge("mouseReleased", p.x, p.y)
         this.pointer = p
     }
@@ -209,7 +209,7 @@ export class Game {
         this.browser.down = true
         for (let i = 1; i <= steps; i++) {
             await this.browser.mouse("mouseMoved", a.x + ((b.x - a.x) * i) / steps, a.y + ((b.y - a.y) * i) / steps)
-            await sleep(30)
+            await this.wait(30)
         }
         this.browser.down = false
         await this.pointerEdge("mouseReleased", b.x, b.y)
@@ -277,7 +277,7 @@ export class Game {
      */
     async press(code, holdMs = 90) {
         await this.keyEdge("keyDown", code)
-        await sleep(holdMs)
+        await this.wait(holdMs)
         await this.keyEdge("keyUp", code)
     }
 
@@ -293,12 +293,22 @@ export class Game {
             const code = ch === " " ? "Space" : /[a-z]/i.test(ch) ? `Key${ch.toUpperCase()}` : /\d/.test(ch) ? `Digit${ch}` : null
             if (code === null) throw new Error(`type() cannot press "${ch}"; use press() with a DOM code`)
             await this.press(code, 40)
-            await sleep(30)
+            await this.wait(30)
         }
     }
 
     wait(ms) {
         return sleep(ms)
+    }
+
+    /** Waits for `count` of the cart's frames. Filmed (`ojplay film`), they are exactly the next ones. */
+    async step(count = 1) {
+        await this.frameAfter((await this.frame()) + count - 1)
+    }
+
+    /** Runs `fn`, and leaves what happens meanwhile out of the film. The same as calling it anywhere else. */
+    cut(fn) {
+        return fn()
     }
 
     /** Waits until `predicate()` resolves truthy, polling; throws with `what` after `timeoutMs`. */
@@ -375,9 +385,10 @@ export function findExpression(spec) {
  * Resolves to a started Game; the caller closes it. `light` gives the page a
  * light host, for `ojplay bake`. `profile` is a browser profile folder to
  * keep across runs (launch), and needs a fixed `port`: a page's storage
- * belongs to its origin, which port 0 makes new every run.
+ * belongs to its origin, which port 0 makes new every run. `first` is a script
+ * the document runs before any other, and `make` builds the Game, for `ojplay film`.
  */
-export async function start(root, { headless = true, gpu = false, window: size, runtime: pinned, light = false, port = 0, profile = null, say = () => {} } = {}) {
+export async function start(root, { headless = true, gpu = false, window: size, runtime: pinned, light = false, port = 0, profile = null, first = null, make = (parts) => new Game(parts), say = () => {} } = {}) {
     if (profile !== null && port === 0) throw new Error("a kept browser profile needs a fixed port: what a page stores belongs to its origin, and port 0 gives it a new one every run")
     // State kept over a swap is found by component name, which minifying would change build to build.
     const built = await build(root, { keepNames: true })
@@ -410,10 +421,11 @@ export async function start(root, { headless = true, gpu = false, window: size, 
         server.close()
         throw error
     }
-    const game = new Game({ root, browser, server, manifest, say })
+    const game = make({ root, browser, server, manifest, say })
     const navigated = Date.now()
     try {
         await browser.countFrames()
+        if (first !== null) await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: first })
         await browser.navigate(server.url)
     } catch (error) {
         const page = await browser.describe?.().catch(() => null)

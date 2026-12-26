@@ -29,6 +29,10 @@ const FLAGS = {
     window: "value",
     out: "value",
     for: "value",
+    from: "value",
+    to: "value",
+    fps: "value",
+    minutes: "value",
     shot: "value",
     runtime: "value",
     port: "value",
@@ -45,6 +49,10 @@ const SHORT = { h: "help", v: "version" }
 /** What a value has to look like, and the sentence that says so. */
 const CHECKS = {
     for: [(v) => v.trim() !== "" && Number.isFinite(Number(v)) && Number(v) >= 0, "--for is a number of seconds, like --for 10"],
+    from: [(v) => /^\d+(\.\d+)?$/.test(v), "--from is a number of seconds, like --from 12.5"],
+    to: [(v) => /^\d+(\.\d+)?$/.test(v), "--to is a number of seconds, like --to 20"],
+    fps: [(v) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 240, "--fps is frames a second, 1 to 240, like --fps 30"],
+    minutes: [(v) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 60, "--minutes is a whole number, 1 to 60, like --minutes 10"],
     window: [(v) => /^\d+,\d+$/.test(v), "--window is width,height in pixels, like --window 960,540"],
     runtime: [(v) => /^\d+\.\d+\.\d+$/.test(v), "--runtime is a version, like --runtime 1.0.53"],
     port: [(v) => /^\d+$/.test(v) && Number(v) <= 65535, "--port is a port number, like --port 5170 (0 picks a free one)"],
