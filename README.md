@@ -1440,7 +1440,8 @@ npm run typecheck # strict, then strict off as the Play editor compiles oj (tsco
 headless Chrome against the runtime the site says is live (fetched once into
 `~/.onejs-play`). One Chrome is started first, so a cold machine's slow first
 start is not charged to a cart. Runs go one per four cores (one on a
-four-core CI runner, always one on Windows; `OJ_SWEEP_LIMIT` overrides it), and
+four-core CI runner, always one on Windows; `OJ_SWEEP_LIMIT` overrides it),
+in CI each of the two Nodes takes every second cart (`OJ_SWEEP_PART=1/2`, `cli/__tests__/sweep-part.ts`), and
 a run with no result after three minutes is interrupted and fails with what it
 printed. The sweep ends by printing Chrome's start times (median, p90, worst,
 against the limit) and the run lengths. Every run draws in software below

@@ -11,6 +11,7 @@ import { makeTemp } from "./temp.mjs"
 import { closingHung } from "./closing.mjs"
 import { stamper } from "./__tests__/stamp"
 import { gpuCores, starved } from "./__tests__/cost"
+import { sweepPart } from "./__tests__/sweep-part"
 
 /**
  * `oj test` over every example, and over the CLI's own fixtures, in the real
@@ -40,6 +41,9 @@ function cartsIn(dir: string): string[] {
 }
 
 const CARTS = [...cartsIn(path.join(ROOT, "examples")), ...cartsIn(path.join(ROOT, "cli", "fixtures"))]
+
+/** The ones this machine runs: all of them, unless CI gave it a part. */
+const MINE = sweepPart(CARTS, process.env.OJ_SWEEP_PART)
 
 /** The script a cart is tested with: playtest.mjs, else a lone *.playtest.mjs, else none (a smoke run). */
 function playtestOf(dir: string): string | null {
@@ -228,7 +232,7 @@ function startSummary(): string {
     const slowRenderer = renderers[renderers.length - 1]
     const slowest = [...starts].sort((a, b) => b.runS - a.runS)[0]
     return [
-        `[sweep] ${process.platform}, ${os.availableParallelism()} cores, ${LIMIT} at a time, ${starts.length} runs; cold chrome warm-up ${coldS.toFixed(1)} s`,
+        `[sweep] ${process.platform}, ${os.availableParallelism()} cores, ${LIMIT} at a time, ${starts.length} runs of ${CARTS.length} carts; cold chrome warm-up ${coldS.toFixed(1)} s`,
         `[sweep] chrome page after: median ${at(0.5)?.toFixed(1)} s, p90 ${at(0.9)?.toFixed(1)} s, worst ${worst?.pageS?.toFixed(1)} s (${worst?.name}); limit ${STARTUP_MS / 1000} s`,
         `[sweep] no page: ${failed.length === 0 ? "none" : failed.join(", ")}`,
         // A listed page whose renderer is still waiting on the GPU process: how long that took is the windows-latest number to watch.
@@ -266,7 +270,7 @@ describe("oj test over every example", () => {
         expect(CARTS.some((d) => d.endsWith(`${path.sep}keys`))).toBe(true)
     })
 
-    for (const dir of CARTS) {
+    for (const dir of MINE) {
         const name = path.relative(ROOT, dir)
         it.concurrent(`${name}${playtestOf(dir) ? ` (${playtestOf(dir)})` : ""}`, async (ctx) => {
             const result = await sweepOne(dir)
@@ -294,7 +298,7 @@ describe("oj test over every example", () => {
             expect(closingHung(output), `oj test in ${name} did not close:\n${output}`).toBe(null)
         // The deadline that matters is RUN_MS, per run; this one also counts
         // the wait for a slot, so it allows for every run ahead in the queue.
-        }, (RUN_MS + 30_000) * Math.ceil(CARTS.length / LIMIT))
+        }, (RUN_MS + 30_000) * Math.ceil(MINE.length / LIMIT))
     }
 })
 

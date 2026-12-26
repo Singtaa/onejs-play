@@ -122,6 +122,10 @@ jobs:
       - run: npm run test:e2e
         env:
           OJ_CHROME_LOG: ${{ runner.temp }}/chrome-logs
+          # Each Node takes every second cart, so each OS runs every cart once.
+          # The sweep was 6.5 to 10 of a run's 9 to 15 minutes, twice per OS
+          # (25 Dec 2026). publish.yml sets no part and runs them all.
+          OJ_SWEEP_PART: ${{ matrix.node == 22 && '1/2' || '2/2' }}
 
       # What a failed sweep left running and lying about: a stall that grows
       # through a sweep reads very differently with forty Chromes still alive.
