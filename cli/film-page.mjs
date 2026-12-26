@@ -13,6 +13,7 @@
  *
  * Runs before anything else in the document, in the page, so it uses nothing from outside itself.
  */
+/* global requestAnimationFrame, reportError */
 export function installFilm({ minutes }) {
     const RATE = 48000
     const real = {
