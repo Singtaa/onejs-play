@@ -22,6 +22,7 @@ const FLAGS = {
     private: "switch",
     unlisted: "switch",
     gpu: "switch",
+    sound: "switch",
     demo: "switch",
     link: "switch",
     site: "value",

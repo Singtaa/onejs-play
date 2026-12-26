@@ -76,6 +76,7 @@ const HELP = `usage: ${COMMAND} <command> [options]
   run                   run the cart in the site's container in a local Chrome; exits 1 on a
                           console error
                           --headed        a window you can watch, kept open until Ctrl-C
+                          --sound         with --headed: play the cart's sound out loud (silent without)
                           --watch         rebuild and swap the cart in on every change
                           --for <s>       headless: seconds to run before the screenshot (default 5)
                           --shot <file>   where the screenshot goes (default .oj/run.png)
@@ -197,6 +198,8 @@ async function main() {
     if (command !== undefined && !COMMANDS.includes(command)) {
         throw new Error(`unknown command ${command}${meant(command, COMMANDS, "")}. ${COMMAND} help lists them.`)
     }
+    // Nothing plays out loud that nobody asked to watch.
+    if (flags.sound === true && !(command === "run" && flags.headed === true)) throw new Error(`--sound plays a window you watch: ${COMMAND} run --headed --sound`)
     // Here --site is where the themes are, onejs.com's stand-in, and not the carts' site.
     if (command === "theme") return theme(args, { cwd: path.resolve(flags.root ?? "."), invoice: flags.invoice, link: flags.link, app: flags.app, demo: flags.demo, site: flags.site, say, print: (line) => console.log(line) })
     if (flags.site) process.env.OJ_SITE = String(flags.site)
@@ -288,7 +291,7 @@ async function main() {
             return typecheck(root)
         case "run": {
             const headed = flags.headed === true
-            const game = await start(root, { headless: !headed, gpu: flags.gpu === true, window: size, runtime: flags.runtime && String(flags.runtime), port: flags.port === undefined ? 0 : Number(flags.port), say })
+            const game = await start(root, { headless: !headed, gpu: flags.gpu === true, sound: flags.sound === true, window: size, runtime: flags.runtime && String(flags.runtime), port: flags.port === undefined ? 0 : Number(flags.port), say })
             // Each distinct line once: Unity repeats its AudioContext warning
             // on every frame until a gesture.
             const seen = new Set()

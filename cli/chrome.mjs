@@ -169,7 +169,7 @@ function callerSwitches(extra) {
     return extra
 }
 
-export function chromeArgs({ headless, window, profile, gpu = false, log = null, extra = [] }) {
+export function chromeArgs({ headless, window, profile, gpu = false, sound = false, log = null, extra = [] }) {
     return [
         ...(headless ? ["--headless=new"] : []),
         "--remote-debugging-port=0", `--user-data-dir=${profile}`,
@@ -181,8 +181,9 @@ export function chromeArgs({ headless, window, profile, gpu = false, log = null,
         // ran at 200 to 600% CPU until a reboot. A fake output opens none, so
         // the kill that ends every run (close) leaves nothing behind. Quitting
         // cleanly also gives a stream back, but a headless quit took 4.5 to
-        // 12 s on that Mac, on every close.
-        "--disable-audio-output",
+        // 12 s on that Mac, on every close. `sound` is a person's own window:
+        // it plays, and is asked to quit before anything kills it.
+        ...(sound ? [] : ["--disable-audio-output"]),
         // Chrome fetches its cookie key from the OS at the first navigation. On
         // macOS that is the keychain: with none under HOME it is a modal dialog
         // on the person's screen and Page.navigate waits until somebody clicks,
@@ -268,8 +269,13 @@ export function activePort(text) {
  * off-the-record one keeps its storage in memory. Nothing removes a kept
  * profile, and one Chrome at a time may use it. Storage belongs to the
  * page's origin, so the page needs a fixed port too (start's `port`).
+ *
+ * `sound` plays the page's sound on the machine's own output, for a window
+ * somebody watches and never a headless run. Such a browser is asked to quit
+ * before it is killed on every way out, so macOS gets its stream back
+ * (chromeArgs).
  */
-export async function launch({ headless = true, gpu = false, window = [960, 540], say = () => {}, profilePrefix = "oj-chrome-", args: extra = [], profile: kept = null } = {}) {
+export async function launch({ headless = true, gpu = false, sound = false, window = [960, 540], say = () => {}, profilePrefix = "oj-chrome-", args: extra = [], profile: kept = null } = {}) {
     // Checked before Chrome starts, so an old Node fails with the fix in hand
     // rather than "WebSocket is not defined" after starting a browser for nothing.
     if (typeof WebSocket !== "function") {
@@ -277,6 +283,7 @@ export async function launch({ headless = true, gpu = false, window = [960, 540]
     }
     // Checked before Chrome starts too, so a refused switch costs no browser.
     callerSwitches(extra)
+    if (sound && headless) throw new Error("sound is for a window somebody watches: a headless browser plays none")
     const binary = findChrome({ headless })
     // The prefix names this run's browsers and nothing else. A harness that
     // sweeps orphans with `pkill -f <prefix>` gives its own, so the sweep
@@ -285,14 +292,14 @@ export async function launch({ headless = true, gpu = false, window = [960, 540]
     const keep = kept !== null
     const profile = keep ? keptProfile(kept) : makeTemp(profilePrefix)
     const log = chromeLog(profile)
-    const args = chromeArgs({ headless, window, profile, gpu, log, extra })
+    const args = chromeArgs({ headless, window, profile, gpu, sound, log, extra })
     const began = Date.now()
     const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`
     const child = spawn(binary, args, { stdio: ["ignore", "ignore", "pipe"], detached: process.platform !== "win32" })
     // A kept profile carries no owner mark, so no sweep ever removes it.
     if (!keep) markOwner(profile, child.pid)
-    endAtExit(child, keep ? null : profile)
-    watchCaller(child, keep ? "" : profile)
+    endAtExit(child, keep ? null : profile, { sound })
+    watchCaller(child, keep ? "" : profile, sound)
     let stderr = ""
     child.stderr.on("data", (d) => { stderr += d })
 
@@ -361,6 +368,7 @@ export async function launch({ headless = true, gpu = false, window = [960, 540]
     say(`chrome ${headless ? "headless" : "headed"} ${window[0]}x${window[1]} (${path.basename(binary)}), port after ${seconds(portMs)}, page after ${seconds(pageMs)}${keep ? `, kept profile ${profile}` : ""}`)
     const browser = new Browser(child, profile, page, () => stderr, log, context)
     browser.keepProfile = keep
+    browser.sound = sound
     // From here the browser is ours to close: a step that fails must not
     // leave it running with nobody holding its handle.
     try {
@@ -489,9 +497,13 @@ export async function discard(child, profile, closing = new Closing(), { known =
 const atExit = new Map()
 let exitHooked = false
 
-/** Ends `child`'s browser and removes its profile (none for a kept one) when this process exits, unless it is discarded first. */
-export function endAtExit(child, profile) {
-    if (!child?.pid) return
+/**
+ * Ends `child`'s browser and removes its profile (none for a kept one) when
+ * this process exits, unless it is discarded first. One that plays `sound` is
+ * left to its watcher, which asks it to quit before it kills it.
+ */
+export function endAtExit(child, profile, { sound = false } = {}) {
+    if (!child?.pid || (sound && process.platform !== "win32")) return
     atExit.set(child, profile)
     if (exitHooked) return
     exitHooked = true
@@ -516,26 +528,29 @@ export function endAtExit(child, profile) {
  * process group of its own too: while the caller lives it checks twice a
  * second, it leaves quietly when the browser ends first, and when the caller
  * has gone it kills the browser's group, waits up to 5 s for the browser to
- * go, and removes the profile (a kept one is passed as ""). A close stops it first (unwatch). Mac and
+ * go, and removes the profile (a kept one is passed as ""). A browser that
+ * plays sound is sent TERM first and given 10 s to quit, since macOS keeps a
+ * killed one's stream open. A close stops the watcher first (unwatch). Mac and
  * Linux. Windows needs none: there the browser is not detached and ends
  * with its caller, a hard kill included (measured 11 Dec 2026 on a PC: a
  * headless test's Chrome gone in under 0.2 s after taskkill /F, a windowed
  * kept-profile Open's within 8 s of Stop-Process -Force, 3 rounds each; a
  * Node watcher tried there slowed Windows CI's Chrome starts tenfold).
  */
-const WATCH_SCRIPT = [
-    `caller=$1; browser=$2; profile=$3`,
+export const WATCH_SCRIPT = [
+    `caller=$1; browser=$2; profile=$3; sound=$4`,
     `while kill -0 "$caller" 2>/dev/null; do kill -0 "$browser" 2>/dev/null || exit 0; sleep 0.5; done`,
+    `if [ -n "$sound" ]; then kill -TERM "$browser" 2>/dev/null; i=0; while kill -0 "$browser" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; fi`,
     `kill -KILL -"$browser" 2>/dev/null`,
     `i=0; while kill -0 "$browser" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done`,
     `[ -z "$profile" ] || rm -rf "$profile"`,
 ].join("\n")
 const watchers = new Map()
 
-function watchCaller(child, profile) {
+function watchCaller(child, profile, sound = false) {
     if (process.platform === "win32" || !child?.pid) return
     try {
-        const watcher = spawn("/bin/sh", ["-c", WATCH_SCRIPT, "oj-chrome-watch", String(process.pid), String(child.pid), profile], { detached: true, stdio: "ignore" })
+        const watcher = spawn("/bin/sh", ["-c", WATCH_SCRIPT, "oj-chrome-watch", String(process.pid), String(child.pid), profile, sound ? "1" : ""], { detached: true, stdio: "ignore" })
         watcher.on("error", () => { watchers.delete(child) })
         watcher.unref()
         watchers.set(child, watcher)
@@ -647,6 +662,7 @@ export class Browser {
         this.profile = profile
         /** A profile launch() was given to keep: the close leaves it. */
         this.keepProfile = false
+        this.sound = false
         this.page = page
         /** When this browser was attached to: what a run's CPU is divided by (cpuCost). */
         this.began = Date.now()
@@ -918,7 +934,8 @@ export class Browser {
     /**
      * Asks Chrome to quit and waits up to `waitMs` for it to go, for a kept
      * profile: a kill can beat what the page stored to the disk, and the next
-     * launch then reads none of it (localStorage was seen lost that way). What
+     * launch then reads none of it (localStorage was seen lost that way). For
+     * one that plays sound too, whose stream macOS keeps if it is killed. What
      * happened, as a phrase; the kill that follows ends whatever is left.
      */
     async quit(waitMs = QUIT_MS) {
@@ -934,7 +951,7 @@ export class Browser {
     /** Closes Chrome, its steps recorded in `closing` (closing.mjs). */
     async close(closing = new Closing()) {
         const frames = this.ws ? await this.frames() : null
-        if (this.keepProfile) await closing.stepAsync("quit", () => this.quit())
+        if (this.keepProfile || this.sound) await closing.stepAsync("quit", () => this.quit())
         try { this.ws?.close() } catch { /* going anyway */ }
         // Chrome's own list, while it can still answer: what the kill ends and watches.
         let known = null

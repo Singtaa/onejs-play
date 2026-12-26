@@ -385,10 +385,11 @@ export function findExpression(spec) {
  * Resolves to a started Game; the caller closes it. `light` gives the page a
  * light host, for `ojplay bake`. `profile` is a browser profile folder to
  * keep across runs (launch), and needs a fixed `port`: a page's storage
- * belongs to its origin, which port 0 makes new every run. `first` is a script
+ * belongs to its origin, which port 0 makes new every run. `sound` plays the
+ * cart's sound, in a window only. `first` is a script
  * the document runs before any other, and `make` builds the Game, for `ojplay film`.
  */
-export async function start(root, { headless = true, gpu = false, window: size, runtime: pinned, light = false, port = 0, profile = null, first = null, make = (parts) => new Game(parts), say = () => {} } = {}) {
+export async function start(root, { headless = true, gpu = false, sound = false, window: size, runtime: pinned, light = false, port = 0, profile = null, first = null, make = (parts) => new Game(parts), say = () => {} } = {}) {
     if (profile !== null && port === 0) throw new Error("a kept browser profile needs a fixed port: what a page stores belongs to its origin, and port 0 gives it a new one every run")
     // State kept over a swap is found by component name, which minifying would change build to build.
     const built = await build(root, { keepNames: true })
@@ -416,7 +417,7 @@ export async function start(root, { headless = true, gpu = false, window: size, 
 
     let browser
     try {
-        browser = await launch({ headless, gpu, window: size ?? DEFAULT_WINDOW, say, profile })
+        browser = await launch({ headless, gpu, sound, window: size ?? DEFAULT_WINDOW, say, profile })
     } catch (error) {
         server.close()
         throw error

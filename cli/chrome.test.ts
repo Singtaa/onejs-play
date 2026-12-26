@@ -4,7 +4,7 @@ import fs from "node:fs"
 import http from "node:http"
 import net from "node:net"
 import path from "node:path"
-import { Browser, CALL_MS, CAPTURE_MS, OWNER_FILE, OWN_CHROME_WARNING, activePort, chromeArgs, chromeLog, cpuCost, cpuUsed, findChrome, lowerDrawing, markOwner, sweepOrphans } from "./chrome.mjs"
+import { Browser, CALL_MS, CAPTURE_MS, OWNER_FILE, OWN_CHROME_WARNING, WATCH_SCRIPT, activePort, chromeArgs, chromeLog, cpuCost, cpuUsed, findChrome, launch, lowerDrawing, markOwner, sweepOrphans } from "./chrome.mjs"
 import os from "node:os"
 import { makeTemp, tempRoot } from "./temp.mjs"
 
@@ -158,6 +158,32 @@ describe("Chrome's own log", () => {
             expect(args).toEqual(expect.arrayContaining(["--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--disable-extensions", "--disable-sync"]))
             expect(args.filter((a: string) => a.startsWith("--disable-features="))).toHaveLength(1)
         }
+    })
+
+    it("lets nothing reach the machine's speakers unless a window was asked to play", async () => {
+        const args = (o: object) => chromeArgs({ headless: false, window: [960, 540], profile: "/tmp/p", ...o })
+        expect(args({})).toContain("--disable-audio-output")
+        expect(args({ headless: true })).toContain("--disable-audio-output")
+        expect(args({ sound: true })).toEqual(args({}).filter((a: string) => a !== "--disable-audio-output"))
+        await expect(launch({ headless: true, sound: true })).rejects.toThrow(/a headless browser plays none/)
+    })
+
+    // macOS keeps the stream of a Chrome that was killed while it played.
+    it.skipIf(process.platform === "win32")("whose caller has gone is asked to quit first when it plays sound, and killed at once when it does not", async () => {
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), "oj-watch-"))
+        const gone = spawnSync("true").pid
+        const ended = async (sound: string) => {
+            const mark = path.join(folder, `quit-${sound}`), up = path.join(folder, `up-${sound}`)
+            const browser = spawn("/bin/sh", ["-c", `trap 'echo asked > "${mark}"; exit 0' TERM; echo > "${up}"; while :; do sleep 0.05; done`], { detached: true, stdio: "ignore" })
+            const exit = new Promise((ok) => browser.once("exit", ok))
+            while (!fs.existsSync(up)) await new Promise((ok) => setTimeout(ok, 20))
+            spawnSync("/bin/sh", ["-c", WATCH_SCRIPT, "oj-chrome-watch", String(gone), String(browser.pid), "", sound])
+            await exit
+            return fs.existsSync(mark)
+        }
+        expect(await ended("1")).toBe(true)
+        expect(await ended("")).toBe(false)
+        fs.rmSync(folder, { recursive: true, force: true })
     })
 
     // Tachi 448baf80: PrimoEden's greybox Open runs a headed window that may be

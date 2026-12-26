@@ -1020,6 +1020,7 @@ ojplay build           # bundle the cart the way the site does; errors as file:l
 ojplay build --unity --out <dir>   # for OneJS, a cart at a Unity project's root (--watch, --production)
 ojplay typecheck       # tsc --noEmit
 ojplay run             # the cart in the site's real container, in a local headless Chrome
+ojplay run --headed --sound   # in a window, with the cart's sound out loud; every other run is silent
 ojplay test playtest.mjs   # run, then drive the cart from a script (no script: a smoke run); the page is the size the script exports as export const window = [w, h], else 960 by 540 (--window overrides)
 ojplay bake [script.mjs]   # run on the GPU and write each light file scene.bake(name) baked here into the cart
 ojplay status          # main's build, why the tip differs, and each cart with what it runs and who can play it (--json for scripts)
@@ -1387,7 +1388,7 @@ constant, and open the screenshot.
 
 `cli/chrome.mjs` is also what the production harnesses in `Tools/playtest`
 launch and speak to, so the launcher and the protocol client exist once.
-Chrome is found in the usual places or named by `OJ_CHROME`, starts with a mock keychain and a basic password store so it never asks the OS for its cookie key (on macOS with no keychain under HOME that was a dialog on the person's screen, and `Page.navigate` waited on it), and with a fake audio output, so a cart's sound reaches nothing and a closed browser leaves the OS no audio stream to hold (on macOS a killed Chrome's streams stayed in coreaudiod until a reboot), and is driven
+Chrome is found in the usual places or named by `OJ_CHROME`, starts with a mock keychain and a basic password store so it never asks the OS for its cookie key (on macOS with no keychain under HOME that was a dialog on the person's screen, and `Page.navigate` waited on it), and with a fake audio output, so a cart's sound reaches nothing and a closed browser leaves the OS no audio stream to hold (on macOS a killed Chrome's streams stayed in coreaudiod until a reboot; `run --headed --sound`, the one browser that plays, is asked to quit before any kill), and is driven
 over Node's built-in WebSocket, so `ojplay run` and `ojplay test` need Node 22 or
 newer, and say so when started on older Node. The package declares no
 `engines`: every new OneJS project installs it, and most never run those two. One container fills about four cores under the software rasteriser,
