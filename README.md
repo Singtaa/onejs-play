@@ -1180,6 +1180,23 @@ The script is a test script, and the same one runs under `ojplay test`: `wait`,
 `press`, `click`, `drag` and `until` take the cart's time, `step(n)` is exactly n
 frames, and `cut(fn)` leaves out what `fn` does (a menu, a load). The cart starts
 over once its files are here, so a film begins at its first frame.
+A take that starts in the middle plays up to it inside a cut. The keys go down in
+the same frames filmed or not, so every take from one script is of one ride:
+
+```js
+export const window = [1920, 1080]          // the size without one, at 60 frames a second
+export default async function (cart) {
+    const w = await cart.cut(async () => {
+        const held = await cart.hold("KeyW")
+        await cart.wait(12000)
+        return held
+    })
+    await cart.press("Space", 200)          // the film starts here, twelve seconds in and rolling
+    await cart.wait(3000)
+    await w()
+}
+```
+
 `--from` and `--to` keep a stretch of the script's play; the rest runs without
 being kept, as fast as the machine goes. While a cart waits for its programs
 to compile it stands still, and that time is nobody's frame. Exit 0 with a film, 1
