@@ -130,6 +130,7 @@ export type { Orbit, OrbitOptions, FollowCamera, FollowOptions, FollowTarget, Ca
 // math
 
 export { Mathf } from "./mathf"
+export { exact } from "./exact"
 export { Vector2 } from "./vec"
 export type { Vec2Like } from "./vec"
 export { Color } from "./color"
