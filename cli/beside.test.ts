@@ -67,14 +67,14 @@ function page(options: object = {}, nested = false) {
     return make({ frame: "/cart", apart: "/cart?apart", into: { append() {} }, hear: (type: string, payload: Record<string, unknown>) => consoleLines.push({ type, payload }), ...options })
 }
 const said = (frame: Fake) => frame.heard.map((w) => w.type)
-const shown = () => frames.filter((f) => !f.removed).sort((a, b) => Number(b.style.zIndex) - Number(a.style.zIndex))[0]!
+const shown = () => frames.filter((f) => !f.removed && f.style.opacity === "1").sort((a, b) => Number(b.style.zIndex) - Number(a.style.zIndex))[0]!
 
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     frames = []; listeners = {}; lockHolder = null; active = null; pageHasKeys = true; consoleLines = []; holds = []
     answers = {
         first: (f, { source }) => f.tell(source === null ? "empty" : "ready", { ms: 5, apart: f.address.includes("apart"), beside: true }),
-        ask: (f, { name }) => f.tell("answer " + name, { value: false }),
+        ask: (f, { name }) => f.tell("answer " + name, { value: name === "drawn" ? null : false }),
         leave: (f) => f.tell("left", { left: { state: "s", now: 1, held: [] }, touched: true, focused: true }),
         start: (f) => { f.tell("started", { ms: 400 }); f.tell("live") },
         swap: (f) => f.tell("swapped", { ms: 480 }),
@@ -88,7 +88,7 @@ describe("new code beside the running cart", () => {
         expect(await beside.first("one")).toBe(5)
         await beside.swap("two")
         expect(frames.map((f) => f.address)).toEqual(["/cart", "/cart?apart"])
-        expect(said(frames[0]!)).toEqual(["first", "ask", "leave", "hidden"])
+        expect(said(frames[0]!).filter((w) => w !== "ask")).toEqual(["first", "leave", "hidden"])
         expect(said(frames[1]!)).toEqual(["first", "start", "shown"])
         expect(frames[1]!.heard[1]!.payload).toMatchObject({ source: "two", left: { state: "s" }, touched: true })
         expect(shown()).toBe(frames[1])
@@ -229,6 +229,63 @@ describe("the mouse a cart has locked", () => {
         await beside.first("one")
         for (const fn of listeners.pointerlockerror!) fn({})
         expect(frames[0]!.heard.at(-1)).toEqual({ type: "locked", payload: { on: false, refused: true } })
+    })
+})
+
+it("lays the second frame over the cart for a moment when it is up, but never puts one under that is starting", async () => {
+    const beside = page()
+    await beside.first("one")
+    beside.soon()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(frames[1]!.style.zIndex).toBe(3)
+    expect(frames[1]!.style.opacity).toBe("0.002")
+    await vi.advanceTimersByTimeAsync(100)
+    expect(frames[1]!.style.zIndex).toBe(1)
+
+    const other = page()
+    await other.first("one")
+    answers.start = () => {}
+    const swapped = other.swap("two")
+    await vi.advanceTimersByTimeAsync(300)
+    const next = frames.at(-1)!
+    expect(next.style.zIndex).toBe(3)
+    next.tell("started", { ms: 1 })
+    next.tell("live")
+    await swapped
+    expect(next.style.zIndex).toBe(2)
+})
+
+describe("what the running cart draws with", () => {
+    const set = (n: number) => ({ v: 1, pipes: Array(n).fill({}), computes: [] })
+    let drawn: object[]
+    beforeEach(() => {
+        drawn = []
+        answers.ask = (f, { name }) => f.tell("answer " + name, { value: name === "drawn" ? drawn.shift() ?? set(0) : false })
+        answers.prepare = (f) => f.tell("prepared")
+    })
+
+    it("is made in the second frame as soon as that is up, and what came since before the old cart is left", async () => {
+        const beside = page()
+        await beside.first("one")
+        drawn.push(set(3), set(1))
+        beside.soon()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(said(frames[1]!)).toEqual(["first", "prepare"])
+        await beside.swap("two")
+        expect(frames[1]!.heard.filter((w) => w.type === "prepare").map((w) => (w.payload.set as { pipes: object[] }).pipes.length)).toEqual([3, 1])
+        expect(said(frames[1]!)).toEqual(["first", "prepare", "prepare", "start", "shown"])
+        expect(said(frames[0]!).indexOf("leave")).toBeGreaterThan(said(frames[0]!).lastIndexOf("ask"))
+    })
+
+    it("does not hold new code back when it is never made", async () => {
+        const beside = page()
+        await beside.first("one")
+        drawn.push(set(1))
+        answers.prepare = () => {}
+        const swapped = beside.swap("two")
+        await vi.advanceTimersByTimeAsync(20000)
+        await expect(swapped).resolves.toBeGreaterThanOrEqual(0)
+        expect(shown()).toBe(frames[1])
     })
 })
 

@@ -123,6 +123,9 @@ function report(type, payload) {
     tell(type, { ...payload, apart: globalThis.crossOriginIsolated === true, beside: !!(play && play.beside) })
 }
 
+/* What the container records of the pipelines it draws with (PipelinePrewarm.jspre), once its engine's script has run. */
+const prewarm = () => globalThis.__ojPrewarm || {}
+
 /* The first error since new code was started: what is wrong with it, if it does not run. */
 let wrong = null
 for (const level of ["error", "warn", "info", "log"]) {
@@ -146,6 +149,10 @@ const words = {
         tell("left", { left, touched: !!(navigator.userActivation && navigator.userActivation.hasBeenActive), focused: document.hasFocus() })
     },
     stay() { __ojPlay.beside.stay() },
+    /* What the other cart draws with, compiled before the new one asks for it. */
+    prepare({ set }) {
+        Promise.race([prewarm().prepare(set), new Promise((ok) => setTimeout(ok, 4000))]).then(() => tell("prepared"), () => tell("prepared"))
+    },
     start({ source, left, touched }) {
         if (touched) dispatchEvent(new Event("oj-gesture"))
         const began = performance.now()
@@ -154,7 +161,7 @@ const words = {
         wrong = null
         const hear = {
             quiet: () => performance.now() - began > QUIET_CAP || (asked === 0 && performance.now() - quietSince > QUIET),
-            onLive: () => { counting = false; tell("live") },
+            onLive: () => { counting = false; if (prewarm().prepared) prewarm().prepared(); tell("live") },
             onBroken: (message) => tell("broken", { message: (wrong ?? message).split("\n")[0] }),
         }
         const ms = startGame(source, (code) => __ojPlay.beside.start(code, manifest, left, hear))
@@ -181,13 +188,14 @@ const words = {
     /* Another build in this same document, for a browser with one thread for both. */
     swap({ source, keepState }) {
         if (keepState && __ojPlay.keepStateOnSwap) __ojPlay.keepStateOnSwap()
-        if (globalThis.__ojPrewarm && globalThis.__ojPrewarm.mark) globalThis.__ojPrewarm.mark("swap")
+        if (prewarm().mark) prewarm().mark("swap")
         const ms = startGame(source)
         tell("swapped", { ms })
     },
     ask({ name }) {
         const value = name === "alone" ? heavy() || sockets.size > 0
-            : name === "pipelines" && globalThis.__ojPrewarm && globalThis.__ojPrewarm.recorded ? globalThis.__ojPrewarm.recorded() : null
+            : name === "pipelines" && prewarm().recorded ? prewarm().recorded()
+            : name === "drawn" && prewarm().drawn ? prewarm().drawn() : null
         tell("answer " + name, { value })
     },
 }
@@ -236,9 +244,28 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
     note.style.cssText = "position:absolute;left:0;right:0;top:0;margin:0;padding:10px 14px;z-index:11;pointer-events:none;display:none;max-height:45%;overflow:hidden;white-space:pre-wrap;background:rgba(40,12,12,0.92);color:#ffd9d3;font:12px/1.5 ui-monospace,Menlo,monospace"
     into.append(strip, note)
 
+    /*
+     * The bar's whole life once, black on the black of a cart that has only just started. The browser
+     * makes a pipeline of its own for each new way it lays one picture over another, on the thread that
+     * draws, and the cart stood still for it: 50 to 67 ms as the bar first came and again as it went, on Windows.
+     */
+    function rehearse() {
+        strip.style.opacity = "1"
+        fill.style.background = "#000"
+        fill.animate([{ transform: "scaleX(0)", background: "#000" }, { transform: "scaleX(0.95)", background: "#000" }], { duration: 100, fill: "forwards" })
+        setTimeout(() => {
+            if (began !== 0) return
+            for (const a of fill.getAnimations()) a.cancel()
+            fill.style.transform = "scaleX(1)"
+            fill.animate([{ background: "#010101" }, { background: "#000" }], { duration: 100 })
+            strip.style.opacity = "0"
+            strip.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 100 })
+        }, 100)
+    }
     function fillBar() {
         began = performance.now()
         note.style.display = "none"
+        fill.style.background = "#ffd65c"
         for (const a of [...strip.getAnimations(), ...fill.getAnimations()]) a.cancel()
         strip.style.opacity = "1"
         fill.animate([{ transform: "scaleX(0)", background: "#ffd65c" }, { transform: "scaleX(0.95)", background: "#ffd65c" }], { duration: Math.max(...took), easing: "linear", fill: "forwards" })
@@ -338,6 +365,7 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
 
     /* The container kept ready behind the one that shows. */
     let alone = false
+    let starting = null
     let coming = null
     /* Resolves to it once it is up, or to null when new code has to go in place. */
     function keepSpare() {
@@ -351,10 +379,34 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
         const made = open(null, apart)
         put(made, "under")
         const ready = await made.next("empty", "error").then(({ type }) => type === "empty" && made.apart, () => false)
-        if (ready) return spare = made
+        if (ready) {
+            spare = made
+            prepare()
+            // Laid over the cart for a moment now, for the reason the bar is rehearsed.
+            put(made, "ready")
+            setTimeout(() => { if (spare === made && starting !== made) put(made, "under") }, 150)
+            return made
+        }
         alone = true
         made.close()
         return null
+    }
+
+    /*
+     * The shown cart's shaders and pipelines, made in the spare before the new code needs them. The
+     * graphics process draws both documents on one thread, and there a first frame made them all at
+     * once: 0.6 to 1.4 s of stopped picture on Windows, in the cart that was still running too.
+     */
+    let preparing = Promise.resolve()
+    function prepare() {
+        return preparing = preparing.then(async () => {
+            if (spare === null) return
+            const set = await ask("drawn")
+            if (set === null || set.pipes.length + set.computes.length === 0) return
+            const done = spare.next("prepared")
+            spare.say("prepare", { set })
+            await done
+        }).catch(() => {})
     }
 
     async function ask(name) {
@@ -376,12 +428,14 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
         const from = began
         const next = keepState ? await keepSpare() : null
         if (next === null) return inPlace(source, keepState)
+        await prepare()
         const old = shown
         const leaving = old.next("left")
         old.say("leave")
         const { left, touched, focused } = await leaving
         if (left === null) return inPlace(source, keepState)
         old.frames = (payload) => next.say("frames", payload)
+        starting = next
         put(next, "ready")
         try {
             const outcome = next.next("live", "broken")
@@ -390,6 +444,7 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
             if (type === "broken") throw new Error(message)
         } catch (error) {
             old.frames = null
+            starting = null
             put(next, "under")
             old.say("stay")
             next.say("end")
@@ -404,6 +459,7 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
         old.say("hidden")
         shown = next
         spare = old
+        starting = null
         // The old picture and sound are gone by then. Its keys went over with the focus.
         setTimeout(() => { old.frames = null; old.say("end") }, 150)
         return Math.round(performance.now() - from)
@@ -416,11 +472,12 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
             put(shown, "shown")
             const { type, ms, message } = await shown.next("ready", "error")
             if (type === "error") throw new Error(message)
+            if (began === 0) rehearse()
             if (warm) setTimeout(keepSpare, 500)
             return ms
         },
         /** A save has been seen, and its build is on its way: the bar starts. */
-        saving() { fillBar(); keepSpare() },
+        saving() { fillBar(); keepSpare().then(prepare) },
         /** A save is likely soon: the second container starts, unless it has. */
         soon() { keepSpare() },
         /** Swaps new code in. One at a time; resolves to the ms it took, from the save when saving() was called. */
