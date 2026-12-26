@@ -37,7 +37,7 @@ export function keepPressOrder(view: any, options: PressOrderOptions): () => voi
     if (typeof view.MouseEvent !== "function" || typeof view.requestAnimationFrame !== "function") return () => {}
 
     let pressedAt: [number, number] | null = null
-    let held: any[] = []
+    const held: any[] = []
     let replaying = false
     let detached = false
 
