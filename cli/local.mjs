@@ -167,10 +167,12 @@ function hostPage(manifest, { light = false, record = false } = {}) {
 <div id="s">loading runtime</div>
 <script>${SERVES_PIPELINES}${record ? RECORD_PIPELINES : ""}${boot}
 // What the command line calls to swap in a new build without reloading the
-// 14 MB behind it. Reports the way the boot does.
+// 14 MB behind it. Reports the way the boot does. With keepState the cart goes on from its
+// state where the new code still fits it; an engine from before 1.14.1 starts it over.
 globalThis.__ojLocal = {
-    async reload() {
+    async reload(keepState) {
         const source = await bundle()
+        if (keepState && globalThis.__ojPlay && globalThis.__ojPlay.keepStateOnSwap) globalThis.__ojPlay.keepStateOnSwap()
         // Other code from here on, so a recorded set carries only this code's own shaders.
         if (globalThis.__ojPrewarm && globalThis.__ojPrewarm.mark) globalThis.__ojPrewarm.mark("swap")
         const ms = startGame(source)

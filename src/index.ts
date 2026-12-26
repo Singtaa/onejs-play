@@ -264,6 +264,9 @@ export { Image } from "./image"
 // rendering
 
 export { createPortal, flushSync, batchedUpdates } from "onejs-react"
+
+// Hands an object of the cart's own from the running code to the code that replaces it.
+export { useKept } from "onejs-react"
 export { Portal } from "onejs-react"
 export type { PortalProps } from "onejs-react"
 export { ErrorBoundary, formatError } from "onejs-react"

@@ -144,6 +144,7 @@ export async function build(root, options = {}) {
             workingDir: path.parse(process.cwd()).root || "/",
             carts: readUsedCarts(root, manifest),
             assetNames: assetNames(root),
+            keepNames: options.keepNames === true,
         })
         // Entries that are not a cart pin are skipped; say so, as a push does.
         const warnings = [...result.warnings, ...cartPins(manifest.dependencies).problems]

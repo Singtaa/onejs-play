@@ -123,11 +123,15 @@ export class Game {
         }
     }
 
-    /** Rebuilds the folder and swaps the new bundle in, leaving the container up. Resolves to the swap time in ms. */
-    async reload() {
-        const built = await build(this.root)
+    /**
+     * Rebuilds the folder and swaps the new bundle in, leaving the container up. Resolves to the
+     * swap time in ms. The cart starts over, or with `keepState` goes on from where it was:
+     * component state, and what `useKept` leaves, as when a save swaps code in under `--watch`.
+     */
+    async reload({ keepState = false } = {}) {
+        const built = await build(this.root, { keepNames: true })
         this.server.bundle = built.code
-        await this.browser.eval("__ojLocal.reload()")
+        await this.browser.eval(`__ojLocal.reload(${keepState === true})`)
         return this.ready(15000)
     }
 
@@ -375,7 +379,8 @@ export function findExpression(spec) {
  */
 export async function start(root, { headless = true, gpu = false, window: size, runtime: pinned, light = false, port = 0, profile = null, say = () => {} } = {}) {
     if (profile !== null && port === 0) throw new Error("a kept browser profile needs a fixed port: what a page stores belongs to its origin, and port 0 gives it a new one every run")
-    const built = await build(root)
+    // State kept over a swap is found by component name, which minifying would change build to build.
+    const built = await build(root, { keepNames: true })
     say(`built ${built.entry}: ${(built.code.length / 1024).toFixed(1)} KB`)
     for (const w of built.warnings) say(`warning: ${w}`)
     // Files that would sit on the site unreachable. A warning, not a failure:
@@ -459,7 +464,7 @@ export function watch(root, game, say) {
             if (busy) return trigger()
             busy = true
             try {
-                const ms = await game.reload()
+                const ms = await game.reload({ keepState: true })
                 say(`reloaded in ${ms} ms`)
             } catch (error) {
                 say(error.lines ? error.lines.join("\n") : `reload failed: ${error.message}`)

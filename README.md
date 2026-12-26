@@ -1111,7 +1111,10 @@ window and swaps a fresh build in on every save without reloading the
 runtime, which is the container's own hot path and takes about ten
 milliseconds. The boot's `startGame` commits the new cart's first render
 inside that call (`flushSync`), so the old picture stays until the new one
-replaces it; the Play editor's Run swaps the same way. It exits 1 if the cart logged a console error, `Property not
+replaces it; the Play editor's Run swaps the same way. A save under `--watch`
+keeps the cart's state where the new code still fits it, and what `useKept`
+hands on (onejs-react's README says what is kept), so a local build keeps
+component names (`keepNames`). It exits 1 if the cart logged a console error, `Property not
 found` included.
 
 Closing a run, `ojplay run` or `ojplay test`, comes after its verdict and never
@@ -1142,7 +1145,8 @@ gets a `Game`: `read()` (the text on screen, top to bottom), `find(text)` (where
 it is, `{ x, y, width, height }`, once laid out), `click(x, y)`,
 `drag()`, `move()` in stage pixels (page CSS pixels), `press("KeyA")`,
 `hold("KeyA")` (returns a release function), `type("crane")`, `wait(ms)`,
-`until(predicate)`, `stage()`, `eval(js)` in the page, `shot(file)`, `reload()`,
+`until(predicate)`, `stage()`, `eval(js)` in the page, `shot(file)`, `reload()`
+(the cart starts over in the new code; `reload({ keepState: true })` goes on as a save does),
 `rowProblems()`, `errors` and `console`. A thrown error fails the run, and so does a
 console error or a row that looks wrong (`cli/rows.mjs`, measured from resolved
 layout): in a centred row, a slider's track, a toggle's box or a text field's
