@@ -46,7 +46,7 @@ export interface Left {
 
 /** The sink's calls that carry what a player did. The rest tell the input about its page, and each document has its own. */
 const PLAYED = ["keyDown", "keyUp", "pointerMove", "pointerMoveBy", "pointerDown", "pointerUp", "wheel",
-    "touchDown", "touchMove", "touchUp", "pointerType", "blur"] as const
+    "touchDown", "touchMove", "touchUp", "pointerType", "pointerLocked", "blur"] as const
 type Played = typeof PLAYED[number]
 
 export interface InputTap {
@@ -65,6 +65,7 @@ export function tapInput(to: InputSink): InputTap {
     const touches = new Map<number, [number, number]>()
     let pointer: [number, number] | null = null
     let type: string | null = null
+    let locked = false
     let calls: InputCall[] = []
 
     const note: { [K in Played]: (...args: Parameters<InputSink[K]>) => void } = {
@@ -79,6 +80,7 @@ export function tapInput(to: InputSink): InputTap {
         touchMove: (id, x, y) => { if (touches.has(id)) touches.set(id, [x, y]) },
         touchUp: (id) => { touches.delete(id) },
         pointerType: (kind) => { type = kind },
+        pointerLocked: (on) => { locked = on },
         blur: () => { keys.clear(); buttons.clear(); touches.clear() },
     }
     const played = Object.fromEntries(PLAYED.map((name) => [name, (...args: unknown[]) => {
@@ -92,7 +94,6 @@ export function tapInput(to: InputSink): InputTap {
             ...played,
             activate: () => to.activate(),
             setPointerLock: (host) => to.setPointerLock(host),
-            pointerLocked: (locked) => to.pointerLocked(locked),
             setPointerGuess: (guess) => to.setPointerGuess(guess),
             setGamepads: (source) => to.setGamepads(source),
         },
@@ -101,6 +102,7 @@ export function tapInput(to: InputSink): InputTap {
             // A press places the pointer without moving it, so a held button says where it is,
             // and a pointer that is only resting is moved there before the cart's first frame.
             ...(pointer === null ? [] : [["pointerMove", ...pointer] as const]),
+            ...(locked ? [["pointerLocked", true] as const] : []),
             ...[...buttons].map((button) => ["pointerDown", button, ...(pointer ?? [])] as const),
             ...[...touches].map(([id, [x, y]]) => ["touchDown", id, x, y] as const),
             ...[...keys].map((code) => ["keyDown", code] as const),

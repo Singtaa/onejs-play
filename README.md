@@ -68,6 +68,7 @@ The OJPlay editor can restore compatible React gameplay state during live edits.
 | `input.ts` | Container-side: the input backend onejs-unity reads through, with the pointer lock's state (asked in a press's frame, else on the next press) |
 | `adapter.ts` | Container-side: browser events into that backend, the canvas's pointer lock (movement as delta while locked), and Unity's mouse moved to a press it saw no move to, since Unity presses UI Toolkit where the mouse last moved |
 | `press-order.ts` | Container-side: holds the mouse moves and the release behind a press until Unity's frame has read the press, since Unity reads the mouse once a frame and pressed where the move ended |
+| `beside.ts` | Container-side: new code taking over from a running cart in a second document. What the old cart leaves, the frames and input it hands on, and when the new one has caught up |
 | `standalone.ts` | Starting a runtime outside a container, which is what eject needs |
 | `hostinput.ts` | Outside a container: the real InputBridge with pointer reads converted to stage pixels; the lock is Unity's Cursor, through onejs-unity |
 
@@ -77,7 +78,7 @@ Beside `src/`, two folders that are not the runtime:
 |---|---|
 | `build/` | `game.mjs`, the one builder every game is built with (the site on publish and on Run, `ojplay build`, the shipped-games script), and `externals.json`, the modules the container provides. A cart's `.module.uss` is named, and its classes hashed, by its whole path in the cart. The esbuild instance is a parameter, wasm in the Worker and native here. `show-sites.mjs` tags each call to oj's `show` with its line, for the site's builds only. |
 | `cli/` | The `oj` command line, the package's `bin`. |
-| `host/` | `boot.mjs`, the script that boots the container and hands it a game, inlined by the site's sandbox document and by the page `ojplay run` serves. One copy of the contract with `__ojPlay.load`; the two documents differ only in where the runtime is, how the bundle arrives and whom they tell. |
+| `host/` | `boot.mjs`, the script that boots the container and hands it a game, inlined by the site's sandbox document and by the page `ojplay run` serves. One copy of the contract with `__ojPlay.load`; the two documents differ only in where the runtime is, how the bundle arrives and whom they tell. `beside.mjs` is the page that holds a running cart and a second container for its new code, with the bar over them, and what each of the two frames runs; the site's editor and `ojplay run --watch` both serve it. |
 
 Everything above the `container.ts` line is reachable from a game. Everything
 below it is the host's, and a game bundle cannot see it: `oj` is the package

@@ -13,7 +13,7 @@ import http from "node:http"
 import os from "node:os"
 import path from "node:path"
 import { containerBoot } from "../host/boot.mjs"
-import { APART, BESIDE_PAGE, besideFrame } from "../host/beside.mjs"
+import { APART, BESIDE_FRAME, BESIDE_PAGE } from "../host/beside.mjs"
 import { gameCsp } from "../host/csp.mjs"
 import { contentTypeOf, leftAsPointer, resolveAsset } from "./assets.mjs"
 import { DEFAULT_SITE } from "./site.mjs"
@@ -164,7 +164,7 @@ function watchPage(manifest) {
 ${REPORT}
 ${BESIDE_PAGE}
 const beside = makeBeside({
-    frame: "/cart", into: document.body, origin: location.origin,
+    frame: "/cart", apart: "/cart?apart", into: document.body, warm: true,
     hear: (type, payload) => { if (type === "console") (console[payload.level] || console.log).call(console, payload.text) },
 })
 let frames = 0
@@ -185,11 +185,11 @@ bundle().then((source) => beside.first(source)).then((ms) => report("ready", { m
 </html>`
 }
 
-function hostPage(manifest, { light = false, record = false, beside = null } = {}) {
+function hostPage(manifest, { light = false, record = false, beside = false } = {}) {
     const boot = containerBoot({
         runtime: "/runtime",
         manifest,
-        ...(beside !== null ? { bundle: besideFrame({ host: beside }), report: "" } : { bundle: BUNDLE, report: REPORT }),
+        ...(beside ? { bundle: BESIDE_FRAME, report: "" } : { bundle: BUNDLE, report: REPORT }),
         ...(light ? { light: LIGHT_RECORDER } : {}),
     })
     return `<!doctype html>
@@ -212,7 +212,7 @@ function hostPage(manifest, { light = false, record = false, beside = null } = {
 // What the command line calls to swap in a new build without reloading the
 // 14 MB behind it. Reports the way the boot does. With keepState the cart goes on from its
 // state where the new code still fits it; an engine from before 1.14.1 starts it over.
-${beside !== null ? "" : `globalThis.__ojLocal = {
+${beside ? "" : `globalThis.__ojLocal = {
     async reload(keepState) {
         const source = await bundle()
         if (keepState && globalThis.__ojPlay && globalThis.__ojPlay.keepStateOnSwap) globalThis.__ojPlay.keepStateOnSwap()
@@ -264,11 +264,8 @@ export function serve({ runtime, root, manifest, bundle, site = DEFAULT_SITE, po
         const url = decodeURIComponent((req.url ?? "/").split("?")[0])
         const send = (code, body, type) => { res.writeHead(code, { "content-type": type, "cache-control": "no-store" }); res.end(body) }
         if (watching && url === "/cart") {
-            const own = `http://127.0.0.1:${server.address().port}`
-            // Framed by the page beside it, which on the site is the site.
-            const csp = gameCsp(site).replace(/frame-ancestors [^;]+/, "frame-ancestors 'self'")
-            res.writeHead(200, { "content-type": TYPES[".html"], "cache-control": "no-store", "content-security-policy": csp, ...(/[?]apart$/.test(req.url) ? APART : {}) })
-            return res.end(hostPage(manifest, { record, beside: own }))
+            res.writeHead(200, { "content-type": TYPES[".html"], "cache-control": "no-store", "content-security-policy": gameCsp(site, { beside: true }), ...(/[?]apart$/.test(req.url) ? APART : {}) })
+            return res.end(hostPage(manifest, { record, beside: true }))
         }
         if (url === "/" && watching) {
             pageAskedAt ??= Date.now()

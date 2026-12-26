@@ -18,7 +18,7 @@ const script = containerBoot({
 interface Started { start: (source: string) => number; loaded: () => string | null }
 
 function startGameWith(globalThisShim: object, lightHost: object | null = null): Started {
-    const at = script.indexOf("function startGame(source)")
+    const at = script.indexOf("function startGame(source, ")
     expect(at, "startGame is gone from host/boot.mjs").toBeGreaterThan(-1)
     const body = script.slice(at, script.indexOf("\n}\n", at) + 2)
     return new Function("globalThis", "manifest", "lightHost", `let loadedSource = null\n${body}

@@ -15,9 +15,9 @@
 
 /**
  * @param {string} site The site's origin, e.g. https://play.onejs.com.
- * @param {{ store?: string | null, beacon?: { script: string, report: string } | null, anywhere?: boolean }} [options]
+ * @param {{ store?: string | null, beacon?: { script: string, report: string } | null, anywhere?: boolean, beside?: boolean }} [options]
  */
-export function gameCsp(site, { store = null, beacon = null, anywhere = false } = {}) {
+export function gameCsp(site, { store = null, beacon = null, anywhere = false, beside = false } = {}) {
     const extra = (...origins) => origins.filter((o) => typeof o === "string" && o !== "").map((o) => ` ${o}`).join("")
     return [
         "default-src 'none'",
@@ -48,7 +48,10 @@ export function gameCsp(site, { store = null, beacon = null, anywhere = false } 
         "style-src 'self' 'unsafe-inline'",
         `font-src 'self' data:${extra(store)}`,
         "worker-src 'self' blob:",
-        `frame-ancestors ${anywhere ? "*" : site}`,
+        // A page holding a cart's two documents (beside.mjs) is on the cart's own
+        // origin, frames them, and is framed by the site in its turn.
+        ...(beside ? ["frame-src 'self'"] : []),
+        `frame-ancestors ${anywhere ? "*" : beside ? `'self' ${site}` : site}`,
         "base-uri 'none'",
         "form-action 'none'",
     ].join("; ")

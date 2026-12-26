@@ -25,15 +25,14 @@ export const APART = { "document-isolation-policy": "isolate-and-credentialless"
 const FADE = 0.06
 
 /**
- * What a frame runs, before the boot script. It gives the boot `bundle` and `report`, and takes
- * the page's words. `host` is the page's origin.
+ * What a frame runs: `containerBoot`'s `bundle` and `report`, and the answers to the page's words.
+ * The page is on the frame's own origin.
  *
  * Unity connects every sound to `audioContext.destination`, so a volume of ours stands there: a
  * cart nobody sees yet is silent, and a swap is a short crossfade, whatever volumes the cart sets.
  */
-export function besideFrame({ host }) {
-    return String.raw`
-const HOST = ${JSON.stringify(host)}
+export const BESIDE_FRAME = String.raw`
+const HOST = location.origin
 const tell = (type, payload = {}) => parent.postMessage({ source: "oj-frame", type, payload }, HOST)
 const volumes = new Set()
 let audible = false
@@ -86,9 +85,39 @@ const QUIET = 40
 /* A cart that goes on asking (a room, a poll) is not waited for longer than this. */
 const QUIET_CAP = 4000
 
+/* A cart that is talking to somebody would join a second time, as a second player. */
+const sockets = new Set()
+;(function countSockets() {
+    const Real = globalThis.WebSocket
+    if (!Real) return
+    globalThis.WebSocket = class extends Real {
+        constructor(...args) {
+            super(...args)
+            sockets.add(this)
+            this.addEventListener("close", () => sockets.delete(this))
+        }
+    }
+})()
+/*
+ * The page holds the mouse for whichever cart shows, so new code does not let it go: a lock belongs
+ * to one document, and the next one may ask for its own only in a press.
+ */
+let locked = false
+Object.defineProperty(document, "pointerLockElement", { configurable: true, get: () => locked ? canvas : null })
+Element.prototype.requestPointerLock = function () { tell("lock"); return Promise.resolve() }
+Document.prototype.exitPointerLock = function () { tell("unlock") }
+
+/* Above this much memory a second one beside it could be more than the tab may have. */
+const HEAVY = 2 ** 30
+const heavy = () => { try { return engine.Module.HEAPU8.length > HEAVY } catch { return false } }
+
 let first = null
 const given = new Promise((ok) => { first = ok })
-function bundle() { return given }
+function bundle() {
+    // Before anything of the engine is fetched: a browser without the header has no use for this one.
+    if (/[?&]apart\b/.test(location.search) && globalThis.crossOriginIsolated !== true) throw new Error("no thread of its own")
+    return given
+}
 function report(type, payload) {
     const play = globalThis.__ojPlay
     tell(type, { ...payload, apart: globalThis.crossOriginIsolated === true, beside: !!(play && play.beside) })
@@ -112,7 +141,8 @@ const words = {
     /* The first game, or null for a container kept ready. */
     first({ source }) { audible = source !== null; first(source) },
     leave() {
-        const left = __ojPlay.beside.leave((frame) => tell("frames", { frames: [frame] }))
+        const alone = heavy() || sockets.size > 0
+        const left = alone ? null : __ojPlay.beside.leave((frame) => tell("frames", { frames: [frame] }))
         tell("left", { left, touched: !!(navigator.userActivation && navigator.userActivation.hasBeenActive), focused: document.hasFocus() })
     },
     stay() { __ojPlay.beside.stay() },
@@ -122,14 +152,12 @@ const words = {
         quietSince = began
         counting = true
         wrong = null
-        const flush = globalThis.__ojApi && globalThis.__ojApi.flushSync
         const hear = {
             quiet: () => performance.now() - began > QUIET_CAP || (asked === 0 && performance.now() - quietSince > QUIET),
             onLive: () => { counting = false; tell("live") },
             onBroken: (message) => tell("broken", { message: (wrong ?? message).split("\n")[0] }),
         }
-        const hand = () => __ojPlay.beside.start(source, manifest, left, hear)
-        const ms = typeof flush === "function" ? flush(hand) : hand()
+        const ms = startGame(source, (code) => __ojPlay.beside.start(code, manifest, left, hear))
         if (ms < 0) tell("broken", { message: (wrong ?? "the cart failed to start").split("\n")[0] })
         else tell("started", { ms })
     },
@@ -138,9 +166,18 @@ const words = {
         if (audible) for (const frame of frames) frame.calls = frame.calls.filter(([name]) => name !== "blur")
         __ojPlay.beside.take(frames)
     },
-    shown({ focus }) { sound(true); if (focus) { focus_(); canvas.focus() } },
+    shown({ focus, lock }) { sound(true); if (focus) { focus_(); canvas.focus() } if (lock) words.locked({ on: true }) },
     hidden() { sound(false) },
-    end() { __ojPlay.beside.end() },
+    end() { __ojPlay.beside.end(); locked = false },
+    /* The page has the mouse, or let it go, or the browser would not give it. */
+    locked({ on, refused }) {
+        locked = on
+        document.dispatchEvent(new Event(refused ? "pointerlockerror" : "pointerlockchange"))
+    },
+    mouse({ type, of }) {
+        const Kind = type.startsWith("pointer") ? PointerEvent : type === "wheel" ? WheelEvent : MouseEvent
+        canvas.dispatchEvent(new Kind(type, { ...of, bubbles: true, cancelable: true, view: globalThis }))
+    },
     /* Another build in this same document, for a browser with one thread for both. */
     swap({ source, keepState }) {
         if (keepState && __ojPlay.keepStateOnSwap) __ojPlay.keepStateOnSwap()
@@ -148,7 +185,11 @@ const words = {
         const ms = startGame(source)
         tell("swapped", { ms })
     },
-    ask({ id, name }) { tell("answer", { id, value: name === "pipelines" && globalThis.__ojPrewarm && globalThis.__ojPrewarm.recorded ? globalThis.__ojPrewarm.recorded() : null }) },
+    ask({ name }) {
+        const value = name === "alone" ? heavy() || sockets.size > 0
+            : name === "pipelines" && globalThis.__ojPrewarm && globalThis.__ojPrewarm.recorded ? globalThis.__ojPrewarm.recorded() : null
+        tell("answer " + name, { value })
+    },
 }
 const focus_ = () => { try { window.focus() } catch {} }
 addEventListener("message", (e) => {
@@ -159,21 +200,24 @@ addEventListener("message", (e) => {
 })
 tell("here")
 `
-}
 
 /**
- * What the page runs: `makeBeside({ frame, into, origin, hear, bar })`, which opens the frames and
- * answers `{ first, saving, swap, failed, ask }`.
+ * What the page runs: `makeBeside({ frame, apart, into, hear, relay, warm })`, which opens the
+ * frames and answers `{ first, saving, calm, swap, failed, ask, post }`.
  *
- * `frame` is the address of the first frame, and with `?apart` of the second, `origin` theirs, `into` the element they go in, and
- * `hear(type, payload)` gets what the shown cart says ("ready", "error", "console").
+ * `frame` is the address of the first frame, and `apart` of the second, which has `apart` in its
+ * query; `into` is the element they go in. `hear(type, payload)` gets what the cart logs
+ * ("console"), and `relay(message, shown)` whatever else a frame posts here, with whether it is
+ * the one on screen. With `warm` the second container starts soon after the first; without, with
+ * the first save, which then takes a container's start longer.
  *
  * The bar fills while new code gets ready, over the longest time of the last few swaps, so it seldom
  * has to wait short of the end. It moves by a transform the browser runs off the page's thread,
  * though the page's thread has nothing to do here either.
  */
 export const BESIDE_PAGE = String.raw`
-function makeBeside({ frame, into, origin, hear, bar = true }) {
+function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }) {
+    const origin = location.origin
     const LONGEST = 20000
     let shown = null
     let spare = null
@@ -193,7 +237,6 @@ function makeBeside({ frame, into, origin, hear, bar = true }) {
     function fillBar() {
         began = performance.now()
         note.style.display = "none"
-        if (!bar) return
         for (const a of [...strip.getAnimations(), ...fill.getAnimations()]) a.cancel()
         strip.style.opacity = "1"
         fill.animate([{ transform: "scaleX(0)", background: "#ffd65c" }, { transform: "scaleX(0.95)", background: "#ffd65c" }], { duration: Math.max(...took), easing: "linear", fill: "forwards" })
@@ -203,19 +246,40 @@ function makeBeside({ frame, into, origin, hear, bar = true }) {
         took.push(Math.min(4000, Math.max(200, performance.now() - began)))
         if (took.length > 4 || took[0] === 500) took.shift()
         began = 0
-        if (!bar) return
         for (const a of fill.getAnimations()) a.cancel()
         fill.style.transform = "scaleX(1)"
         fill.animate([{ background: "#ffffff" }, { background: "#ffd65c" }], { duration: 150 })
         strip.style.opacity = "0"
         strip.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: "ease-in" })
     }
-    function failed(message) {
+    function calm() {
         began = 0
         for (const a of [...strip.getAnimations(), ...fill.getAnimations()]) a.cancel()
         strip.style.opacity = "0"
+    }
+    function failed(message) {
+        calm()
         note.textContent = message
         note.style.display = "block"
+    }
+
+    /* The mouse, held here for the cart that shows (the frame's requestPointerLock). */
+    const hold = document.createElement("div")
+    hold.style.cssText = "position:absolute;inset:0;z-index:0"
+    into.append(hold)
+    const held = () => document.pointerLockElement === hold
+    const tellLock = (refused) => { if (shown !== null) shown.say("locked", { on: held(), refused }) }
+    document.addEventListener("pointerlockchange", () => tellLock(false))
+    document.addEventListener("pointerlockerror", () => tellLock(true))
+    const MOUSE = ["button", "buttons", "clientX", "clientY", "screenX", "screenY", "movementX", "movementY", "ctrlKey", "shiftKey", "altKey", "metaKey",
+        "detail", "pointerId", "pointerType", "isPrimary", "pressure", "deltaX", "deltaY", "deltaZ", "deltaMode"]
+    for (const type of ["pointermove", "pointerdown", "pointerup", "mousemove", "mousedown", "mouseup", "click", "dblclick", "auxclick", "contextmenu", "wheel"]) {
+        hold.addEventListener(type, (e) => {
+            if (!held() || shown === null) return
+            // Nothing of the page's own answers a press meant for a game.
+            e.preventDefault()
+            shown.say("mouse", { type, of: Object.fromEntries(MOUSE.filter((k) => k in e).map((k) => [k, e[k]])) })
+        }, { passive: false })
     }
 
     /* One frame. Its words are awaited by name, or go to the page. */
@@ -236,12 +300,20 @@ function makeBeside({ frame, into, origin, hear, bar = true }) {
             close() { removeEventListener("message", listen); element.remove() },
         }
         function listen(e) {
-            if (e.source !== element.contentWindow || e.origin !== origin || !e.data || e.data.source !== "oj-frame") return
+            if (e.source !== element.contentWindow || e.origin !== origin || !e.data) return
+            if (e.data.source !== "oj-frame") return relay(e.data, made === shown)
             const { type, payload } = e.data
             if (type === "here") made.say("first", { source })
             if (type === "ready" || type === "empty") { made.apart = payload.apart; made.beside = payload.beside }
             if (type === "frames") { if (made.frames) made.frames(payload); return }
             if (type === "console") return hear(type, payload)
+            if (type === "lock" || type === "unlock") {
+                if (made !== shown) return
+                if (type === "unlock") { if (held()) document.exitPointerLock() }
+                else if (held()) tellLock(false)
+                else { const answer = hold.requestPointerLock(); if (answer) answer.catch(() => {}) }
+                return
+            }
             const wait = waiting.find((w) => w.types.includes(type))
             if (wait) { waiting.splice(waiting.indexOf(wait), 1); clearTimeout(wait.timer); wait.ok({ type, ...payload }) }
         }
@@ -262,16 +334,29 @@ function makeBeside({ frame, into, origin, hear, bar = true }) {
 
     /* The container kept ready behind the one that shows. */
     let alone = false
+    let coming = null
+    /* Resolves to it once it is up, or to null when new code has to go in place. */
     function keepSpare() {
-        if (alone || spare !== null || shown === null) return
-        if (!shown.beside) { alone = true; return }
-        const made = open(null, frame + "?apart")
+        if (alone || shown === null) return Promise.resolve(null)
+        if (spare !== null) return Promise.resolve(spare)
+        return coming ??= openSpare().finally(() => { coming = null })
+    }
+    async function openSpare() {
+        if (!shown.beside) { alone = true; return null }
+        if (await ask("alone")) return null
+        const made = open(null, apart)
         put(made, "under")
-        spare = made
-        made.up = made.next("empty", "error").then(({ type }) => type === "empty" && made.apart, () => false).then((ready) => {
-            if (!ready) { alone = true; spare = null; made.close() }
-            return ready
-        })
+        const ready = await made.next("empty", "error").then(({ type }) => type === "empty" && made.apart, () => false)
+        if (ready) return spare = made
+        alone = true
+        made.close()
+        return null
+    }
+
+    async function ask(name) {
+        const answer = shown.next("answer " + name)
+        shown.say("ask", { name })
+        return (await answer).value
     }
 
     async function inPlace(source, keepState) {
@@ -285,9 +370,8 @@ function makeBeside({ frame, into, origin, hear, bar = true }) {
     async function swapNow(source, keepState) {
         if (began === 0) fillBar()
         const from = began
-        keepSpare()
-        const next = spare
-        if (next === null || !keepState || !(await next.up)) return inPlace(source, keepState)
+        const next = keepState ? await keepSpare() : null
+        if (next === null) return inPlace(source, keepState)
         const old = shown
         const leaving = old.next("left")
         old.say("leave")
@@ -311,13 +395,12 @@ function makeBeside({ frame, into, origin, hear, bar = true }) {
         put(old, "under")
         const focus = focused || document.activeElement === old.element
         if (focus) next.element.focus()
-        next.say("shown", { focus })
+        next.say("shown", { focus, lock: held() })
         old.say("hidden")
         shown = next
         spare = old
         // The old picture and sound are gone by then. Its keys went over with the focus.
         setTimeout(() => { old.frames = null; old.say("end") }, 150)
-        old.up = Promise.resolve(true)
         return Math.round(performance.now() - from)
     }
 
@@ -328,11 +411,13 @@ function makeBeside({ frame, into, origin, hear, bar = true }) {
             put(shown, "shown")
             const { type, ms, message } = await shown.next("ready", "error")
             if (type === "error") throw new Error(message)
-            setTimeout(keepSpare, 500)
+            if (warm) setTimeout(keepSpare, 500)
             return ms
         },
         /** A save has been seen, and its build is on its way: the bar starts. */
-        saving() { fillBar() },
+        saving() { fillBar(); keepSpare() },
+        /** A save is likely soon: the second container starts, unless it has. */
+        soon() { keepSpare() },
         /** Swaps new code in. One at a time; resolves to the ms it took, from the save when saving() was called. */
         swap(source, keepState = true) {
             const mine = line.then(() => swapNow(source, keepState))
@@ -341,12 +426,14 @@ function makeBeside({ frame, into, origin, hear, bar = true }) {
         },
         /** The build or the start failed: says so over the cart, which runs on. */
         failed,
-        /** Asks the shown cart's frame for something it holds ("pipelines"). */
-        async ask(name) {
-            const answer = shown.next("answer")
-            shown.say("ask", { name })
-            return (await answer).value
+        /** The save came to nothing, and somebody else says so. */
+        calm,
+        /** Hands a message of the page's own to the cart on screen, or to both frames. */
+        post(message, both = false) {
+            for (const made of both ? [shown, spare] : [shown]) if (made !== null) made.element.contentWindow.postMessage(message, origin)
         },
+        /** Asks the shown cart's frame for something it holds ("pipelines"). */
+        ask,
     }
 }
 `

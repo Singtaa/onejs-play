@@ -39,6 +39,8 @@ const manifest = ${JSON.stringify(manifest)}
  * moment the next load runs and reads as a game that leaked state.
  */
 let loadedSource = null
+/* The running engine, once it is up. */
+let engine = null
 
 function load(src) {
     return new Promise((ok, no) => {
@@ -167,17 +169,16 @@ ${light}
  * editor's Run, ojplay run --watch) that is the old picture blinking out
  * before the new one arrives. Committed in the same call, the next frame Unity
  * draws is the new cart's. A container whose oj surface has no flushSync loads
- * the way it always did.
+ * the way it always did. "hand" is another way to hand it over than load() (beside.mjs).
  */
-function startGame(source) {
+function startGame(source, hand = (code) => globalThis.__ojPlay.load(code, manifest)) {
     // Before the cart runs, since a cart can name its bake in its first render.
     // A container older than the light host has no setLightHost, and the host
     // then hears nothing.
     const container = globalThis.__ojContainer
     if (lightHost !== null && container && typeof container.setLightHost === "function") container.setLightHost(lightHost)
     const flush = globalThis.__ojApi && globalThis.__ojApi.flushSync
-    const hand = () => globalThis.__ojPlay.load(source, manifest)
-    const ms = typeof flush === "function" ? flush(hand) : hand()
+    const ms = typeof flush === "function" ? flush(() => hand(source)) : hand(source)
     if (ms >= 0) loadedSource = source
     return ms
 }
@@ -188,7 +189,7 @@ function startGame(source) {
         // runtime have no reason to wait for each other.
         const arriving = bundle()
         await load(${JSON.stringify(runtime + "/PlayContainer.loader.js")})
-        await createUnityInstance(canvas, {
+        engine = await createUnityInstance(canvas, {
             dataUrl: ${JSON.stringify(runtime + "/PlayContainer.data")},
             frameworkUrl: ${JSON.stringify(runtime + "/PlayContainer.framework.js")},
             codeUrl: ${JSON.stringify(runtime + "/PlayContainer.wasm")},

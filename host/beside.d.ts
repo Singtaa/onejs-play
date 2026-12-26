@@ -1,8 +1,8 @@
-/** Response headers that give a cart's frame a thread of its own. */
+/** The response header for a cart's second frame, and only for that one. */
 export const APART: Readonly<Record<string, string>>
 
-/** The script a cart's frame runs before the boot, declaring its `bundle` and `report`. `host` is the page's origin. */
-export function besideFrame(options: { host: string }): string
+/** What a cart's frame hands `containerBoot` as its `bundle`: it declares `report` too. */
+export const BESIDE_FRAME: string
 
 /** The script the page runs, declaring `makeBeside`. */
 export const BESIDE_PAGE: string

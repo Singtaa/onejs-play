@@ -93,6 +93,10 @@
       "default": "./cli/game.mjs"
     },
     "./unity": "./cli/unity-assets.mjs",
+    "./host/beside": {
+      "types": "./host/beside.d.ts",
+      "default": "./host/beside.mjs"
+    },
     "./host/boot": {
       "types": "./host/boot.d.ts",
       "default": "./host/boot.mjs"
