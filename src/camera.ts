@@ -373,6 +373,9 @@ export interface FollowWorld {
 /** The ground's height anywhere, for a world whose colliders are only near the player. */
 export type GroundHeight = (x: number, z: number) => number
 
+/** How far a ball of `clearance` gets from `from` toward `to` before it touches something, in metres: the whole way, or more, where nothing is. */
+export type CameraRoom = (from: Vec3, to: Vec3, clearance: number) => number
+
 /** A follow camera's state. Exported for tests; a cart uses useFollowCamera. */
 export interface FollowState extends OrbitView {
     /** Which way the character should face: the camera's yaw while a right drag is held, the target's own yaw otherwise. */
@@ -502,6 +505,8 @@ export interface FollowStepOptions {
     clearance?: number
     /** The ground's height anywhere. */
     ground?: GroundHeight | null
+    /** A cart's own answer to how far back there is room. */
+    room?: CameraRoom | null
 }
 
 export function newFollowState(view: OrbitView, aimed: boolean = true): FollowState {
@@ -628,6 +633,11 @@ export function followOn(s: FollowState, drag: Readonly<DragFrame>, target: Foll
             if (hit.up) groundRaw = hit.reach
             else wall = hit.reach
         }
+    }
+    if (o.room) {
+        // Not a number says nothing, as everywhere here; nothing in the way is any distance from the zoom up.
+        const free = o.room([from[0], from[1], from[2]], orbitEye(from, s, s.zoom), clearance)
+        if (free < s.zoom - 1e-6) wall = Math.min(wall, Math.max(0, free))
     }
     if (line !== null) {
         marched = limitAlong(line, s.zoom, pre, clearance)
@@ -1103,6 +1113,13 @@ export interface FollowOptions {
      */
     ground?: GroundHeight | null
     /**
+     * For a cart that has walls and no `world` of oj's: how far the camera
+     * can go, in metres, from what it looks at toward where it would stand,
+     * keeping `clearance` from everything. The camera comes in at once to a
+     * shorter answer and goes back out gently, as with a wall of the world's.
+     */
+    room?: CameraRoom | null
+    /**
      * With no drag held, the camera settles behind the target's own yaw, and
      * a drag looks around until it is let go. `true` settles at all times,
      * for a vehicle; `"moving"` only while the target moves across the
@@ -1221,6 +1238,7 @@ export class FollowController {
             filter: o.filter,
             clearance: o.clearance,
             ground: o.ground ?? null,
+            room: o.room ?? null,
         })
         this._rig.write(o.camera, s.eye, s.look)
     }

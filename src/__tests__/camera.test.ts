@@ -817,6 +817,49 @@ describe("a follow camera's feel", () => {
         expect(eyeDistance(a)).toBeCloseTo(1, 2)
     })
 
+    it("asks the cart how much room there is: in at once, out gently, and no further than the zoom", () => {
+        const me = { position: [3, 0, 7] as Vec3, yaw: 90 }
+        const asked: [Vec3, Vec3, number][] = []
+        let free = 100
+        const o: FollowOptions = { distance: 5, pitch: 20, clearance: 0.25, room: (from, to, clearance) => { asked.push([from, to, clearance]); return free } }
+        const c = new FollowController(me, o)
+        const go = (frames: number) => { for (let i = 0; i < frames; i++) c.frame(1 / 60, me, o, frameOf(source())) }
+        go(3)
+        expect(eyeDistance(c)).toBeCloseTo(5, 9)
+        // From what it looks at to where it would stand, whatever it was told before.
+        const [from, to, clearance] = asked[2]!
+        expect(from).toEqual([3, 1, 7])
+        expect(Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2])).toBeCloseTo(5, 9)
+        expect(to[0]).toBeLessThan(3)
+        expect(clearance).toBe(0.25)
+        free = 2
+        go(1)
+        expect(eyeDistance(c)).toBeCloseTo(2, 9)
+        free = 100
+        go(1)
+        expect(eyeDistance(c)).toBeLessThan(2.5)
+        go(600)
+        expect(eyeDistance(c)).toBeCloseTo(5, 2)
+        // No room at all still leaves the nearest a camera comes, and no number is no wall.
+        free = -1
+        go(1)
+        expect(eyeDistance(c)).toBeCloseTo(0.3, 9)
+        free = NaN
+        go(900)
+        expect(eyeDistance(c)).toBeCloseTo(5, 2)
+    })
+
+    it("takes the nearer of a world's wall and the cart's own", () => {
+        const me = { position: [0, 0, 0] as Vec3, yaw: 0 }
+        const world = { raycast: () => null, sweep: () => ({ distance: 3, normal: [0, 0, 1] as Vec3, body: null }) }
+        for (const [free, stands] of [[2, 2], [4, 3]] as const) {
+            const o: FollowOptions = { distance: 5, pitch: 0, world, room: () => free }
+            const c = new FollowController(me, o)
+            c.frame(1 / 60, me, o, frameOf(source()))
+            expect(eyeDistance(c)).toBeCloseTo(stands, 9)
+        }
+    })
+
     /** Ground that rises behind a target facing +z, so the camera at -z backs up the hill. */
     const hill = (x: number, z: number) => (z < 0 ? -z * 0.6 : 0)
 
