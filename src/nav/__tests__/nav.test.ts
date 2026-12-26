@@ -133,6 +133,25 @@ describe("world.nav", () => {
             expect(nav.path([0, 0, -26], inside).length).toBeGreaterThan(0)
             w.dispose()
         })
+
+        it(`goes round a pillar as a round thing, with no floor inside it${tiled ? ", tiled" : ""}, and over a log on its side`, async () => {
+            const w = await createWorld()
+            w.box({ at: [0, -0.5, 0], size: [40, 1, 40] })
+            w.cylinder({ at: [0, 3, 0], radius: 5, height: 6, rotation: { yaw: 7 } })
+            w.cylinder({ at: [12, 0, 0], radius: 0.25, height: 60, rotation: { pitch: 90 } })
+            const nav = await w.nav({ radius: 0.4, stepHeight: 0.3, ...(tiled ? { tile: 8 } : {}) })
+            expect(nav.nearest([0, 0, 0], 2)).toBeNull()
+            // Where a box round it would have a corner there is floor, and against its side there is none.
+            expect(nav.nearest([4.3, 0, 4.3], 0.3)).not.toBeNull()
+            expect(nav.nearest([0, 0, 4.9], 0.2)).toBeNull()
+            const way = nav.path([-8, 0, 0], [8, 0, 0])
+            let length = 0, at: readonly number[] = [-8, 0, 0]
+            for (const p of way) { length += Math.hypot(p[0] - at[0]!, p[2] - at[2]!); at = p }
+            expect(way.every((p) => Math.hypot(p[0], p[2]) > 5.2)).toBe(true)
+            expect(length).toBeLessThan(20.5)
+            expect(nav.path([8, 0, 0], [16, 0, 0]).at(-1)![0]).toBeCloseTo(16, 0)
+            w.dispose()
+        })
     }
 })
 

@@ -99,8 +99,8 @@ export { useWorld } from "./physics3d/use-world"
 export { createWorld, shape, WORLD_DEFAULTS } from "./physics3d/world"
 export type {
     World, WorldOptions, Body, Character, Car, CarOptions, CarWheel, Shape, Hit, Filter, Layer, BodyContact,
-    BoxOptions, SphereOptions, CapsuleOptions, CharacterOptions, MeshOptions, MeshSource, HeightfieldOptions, Place, Places, Motions,
-    BoxShapeOptions, SphereShapeOptions, CapsuleShapeOptions, ClearSpotOptions, SlideOptions, Slid, SightOptions, Sight,
+    BoxOptions, SphereOptions, CapsuleOptions, CylinderOptions, CharacterOptions, MeshOptions, MeshSource, HeightfieldOptions, Place, Places, Motions,
+    BoxShapeOptions, SphereShapeOptions, CapsuleShapeOptions, CylinderShapeOptions, ClearSpotOptions, SlideOptions, Slid, SightOptions, Sight,
 } from "./physics3d/world"
 export type { Nav, NavOptions } from "./nav/nav"
 export type { TiledNav, TiledNavOptions, KeptTiles, NavReach, NavBox, NavMark, NavMarkOptions, PathOptions } from "./nav/tiled"

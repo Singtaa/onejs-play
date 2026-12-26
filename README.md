@@ -689,8 +689,8 @@ Things that are not obvious from the code:
 - **`visibility` is one query and arithmetic.** The engine is asked once a
   look for the colliders in range, as `canSee` filters them. Each is cut by the
   plane the eye looks across, into convex outlines, segments and circles:
-  a box, a hull, a capsule's middle, a cut mesh, a ball. A tilted capsule
-  answers each ray itself. `physics/sight.ts` then casts in plain JS, a ray
+  a box, a hull, a capsule's middle, a cylinder, a cut mesh, a ball. A tilted
+  capsule answers each ray itself. `physics/sight.ts` then casts in plain JS, a ray
   either side of each corner and tangent and where a part crosses the edge of
   range, and along round arcs to 5 mm. Rays find what is in their slice of
   the turn, nearest first, and each knows which part it stopped at, which is

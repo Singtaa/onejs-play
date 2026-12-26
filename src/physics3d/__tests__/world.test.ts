@@ -34,6 +34,24 @@ describe("bodies", () => {
         w.dispose()
     })
 
+    it("a cylinder rolls on its side and stands on its end, and weighs what a cylinder does", async () => {
+        const w = await floored()
+        const wheel = w.cylinder({ at: [-5, 0.5, 0], radius: 0.5, height: 0.3, rotation: { roll: 90 }, dynamic: true })
+        const drum = w.cylinder({ at: [0, 0.51, 5], radius: 0.4, height: 1, dynamic: true })
+        expect(wheel.kind).toBe("cylinder")
+        expect(drum.mass).toBeCloseTo(500 * Math.PI * 0.4 * 0.4, 1)
+        // Its axis lies along x, so it rolls along z, the way a box of its size would only scrape.
+        wheel.addVelocity([0, 0, 3])
+        const crate = w.box({ at: [5, 0.5, 0], size: [0.3, 1, 1], dynamic: true })
+        crate.addVelocity([0, 0, 3])
+        run(w, 120)
+        expect(wheel.position[2]).toBeGreaterThan(3)
+        expect(wheel.position[2]).toBeGreaterThan(3 * crate.position[2])
+        expect(wheel.position[1]).toBeCloseTo(0.5, 1)
+        expect(near(drum.position, [0, 0.5, 5], 0.02)).toBe(true)
+        w.dispose()
+    })
+
     it("push is an impulse: 5 kg m/s on a 1 kg box is 5 m/s", async () => {
         const w = await createWorld({ gravity: [0, 0, 0] })
         const b = w.box({ dynamic: true, mass: 1 })
@@ -570,6 +588,24 @@ describe("events", () => {
 })
 
 describe("shapes outside any world, and rewind", () => {
+    it("a cylinder has flat ends and a round side, where a box has corners and a capsule a dome", async () => {
+        const w = await createWorld()
+        const drum = shape.cylinder({ radius: 1, height: 2 })
+        expect(drum.raycast([0.9, 5, 0], [0.9, -5, 0])!.point[1]).toBeCloseTo(1, 5)
+        expect(drum.raycast([0.9, 5, 0.9], [0.9, -5, 0.9])).toBeNull()
+        expect(drum.raycast([5, 0, 0], [-5, 0, 0], { rotation: { roll: 90 } })!.point[0]).toBeCloseTo(1, 5)
+        expect(drum.overlaps(shape.sphere({ radius: 0.1 }), { otherAt: [0.8, 0.8, 0.8] })).toBe(false)
+        expect(shape.cylinder().raycast([0, 5, 0], [0, -5, 0])!.point[1]).toBeCloseTo(0.5, 5)
+        // Searched as finely as a coin is thin, so it lands 5 cm at most past the nearest place, 0.9 m off.
+        w.box({ at: [0, 0, 0], size: [1, 1, 1], layer: "wall" })
+        w.step()
+        const coin = shape.cylinder({ radius: 0.4, height: 0.1 })
+        const spot = w.clearSpot(coin, [0, 0, 0], { only: ["wall"] })!
+        expect(w.overlap(coin, spot, { only: ["wall"] })).toEqual([])
+        expect(Math.hypot(spot[0], spot[2])).toBeLessThan(0.96)
+        w.dispose()
+    })
+
     it("a capsule standing where a body was 80 ms ago answers a ray", async () => {
         await createWorld()
         const body = shape.capsule({ radius: 0.32, height: 1.6 })

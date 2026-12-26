@@ -119,6 +119,13 @@ export interface MeshOptions extends BodyOptionsBase {
     scale?: number
 }
 
+export interface CylinderOptions extends BodyOptionsBase {
+    /** 0.5 by default. */
+    radius?: number
+    /** From one flat end to the other, along y until turned: `rotation: { roll: 90 }` lays it on its side. 1 by default. */
+    height?: number
+}
+
 /**
  * Ground as a grid of heights, cheaper than the same ground as `mesh`: to
  * build, to cast a ray at, and to hand the engine. Static.
@@ -165,7 +172,7 @@ export interface BodyContact {
     speed: number
 }
 
-type Kind = "box" | "sphere" | "capsule" | "mesh"
+type Kind = "box" | "sphere" | "capsule" | "cylinder" | "mesh"
 
 /** One body in a world. */
 export interface Body {
@@ -280,7 +287,7 @@ export interface Car {
 
 /** A shape as a value, in no world: for asking about a place and a time that are not now. */
 export interface Shape {
-    readonly kind: "box" | "sphere" | "capsule"
+    readonly kind: "box" | "sphere" | "capsule" | "cylinder"
     /** Where a ray from `from` to `to` meets this shape standing at `at`, or null. */
     raycast(from: Vec3, to: Vec3, place?: Place): Hit | null
     /** Whether this shape at `at` overlaps `other` at `otherAt`. */
@@ -329,6 +336,13 @@ export interface CapsuleShapeOptions {
     height?: number
 }
 
+export interface CylinderShapeOptions {
+    /** 0.5 by default. */
+    radius?: number
+    /** From one flat end to the other. 1 by default. */
+    height?: number
+}
+
 export interface ClearSpotOptions extends Filter {
     /** How far from `near` to look, in metres. 10 by default. */
     within?: number
@@ -373,6 +387,8 @@ export interface World {
     box(options?: BoxOptions): Body
     sphere(options?: SphereOptions): Body
     capsule(options?: CapsuleOptions): Body
+    /** A wheel, a barrel, a coin, a round pillar: flat ends and a round side that rolls. */
+    cylinder(options?: CylinderOptions): Body
     /**
      * Every triangle of a model, placed as `scene.spawn` would place it: a
      * level, a ramp, a rock. Static, or kinematic to move it; never dynamic,
@@ -462,6 +478,7 @@ const DEFAULTS = Object.freeze({
     box: [1, 1, 1] as Vec3,
     sphere: 0.5,
     capsule: { radius: 0.3, height: 1.6 },
+    cylinder: { radius: 0.5, height: 1 },
     character: { radius: 0.3, height: 1.6, stepHeight: 0.4, slope: 45, snap: 0.3 },
     clearSpotWithin: 10,
     sightHeight: 1.5,
@@ -507,7 +524,8 @@ const DIM3: Dim<Vec3, Partial<Rotation> | undefined, Actor> = {
     ring: (near, radius, a) => [near[0] + Math.sin(a) * radius, near[1], near[2] + Math.cos(a) * radius],
     shape: (r, kind, d) => kind === "box" ? new r.Cuboid(d[0]! / 2, d[1]! / 2, d[2]! / 2)
         : kind === "sphere" ? new r.Ball(d[0]!)
-            : new r.Capsule(capsuleHalf(d[0]!, d[1]!), d[0]!),
+            : kind === "cylinder" ? new r.Cylinder(d[1]! / 2, d[0]!)
+                : new r.Capsule(capsuleHalf(d[0]!, d[1]!), d[0]!),
     place: (list) => placeActors(list as unknown as ActorPlacement[]),
     release: (actor) => { actor.destroy(); return true },
     characterActorAt: "feet",
@@ -519,6 +537,9 @@ export const shape = Object.freeze({
     sphere(o: SphereShapeOptions = {}): Shape { return new ShapeCore(DIM3, engine, "sphere", [o.radius ?? DEFAULTS.sphere]) as unknown as Shape },
     capsule(o: CapsuleShapeOptions = {}): Shape {
         return new ShapeCore(DIM3, engine, "capsule", [o.radius ?? DEFAULTS.capsule.radius, o.height ?? DEFAULTS.capsule.height]) as unknown as Shape
+    },
+    cylinder(o: CylinderShapeOptions = {}): Shape {
+        return new ShapeCore(DIM3, engine, "cylinder", [o.radius ?? DEFAULTS.cylinder.radius, o.height ?? DEFAULTS.cylinder.height]) as unknown as Shape
     },
 })
 
@@ -589,9 +610,13 @@ class World3 extends WorldCore<Vec3, Partial<Rotation> | undefined, Actor> {
         return this.makeBody("capsule", this.r.ColliderDesc.capsule(capsuleHalf(radius, o.height ?? DEFAULTS.capsule.height), radius), o)
     }
 
+    cylinder(o: CylinderOptions = {}): Body3 {
+        return this.makeBody("cylinder", this.r.ColliderDesc.cylinder((o.height ?? DEFAULTS.cylinder.height) / 2, o.radius ?? DEFAULTS.cylinder.radius), o)
+    }
+
     async mesh(source: MeshSource, o: MeshOptions = {}): Promise<Body3> {
         this.live()
-        if (o.dynamic === true) throw new Error("[oj] a mesh collider is static or kinematic. For something that falls, use box, sphere or capsule.")
+        if (o.dynamic === true) throw new Error("[oj] a mesh collider is static or kinematic. For something that falls, use box, sphere, capsule or cylinder.")
         const t = await trianglesOf(source)
         this.live()
         const k = o.scale ?? 1
@@ -657,7 +682,7 @@ class World3 extends WorldCore<Vec3, Partial<Rotation> | undefined, Actor> {
 /**
  * A body's surface as triangles in the world, facing out (counter-clockwise
  * from outside), which is what tells a navigation mesh floor from wall. A
- * sphere or capsule stands in as its bounding box.
+ * sphere or capsule stands in as its bounding box, a cylinder as a prism.
  */
 function appendTriangles(body: Body3, vertices: number[], indices: number[]): void {
     const c = body.collider()
@@ -674,30 +699,54 @@ function appendTriangles(body: Body3, vertices: number[], indices: number[]): vo
         for (const i of mesh.indices) indices.push(base + i)
         return
     }
-    const h = halfExtentsOf(c)
     const base = vertices.length / 3
+    if (body.kind === "cylinder") {
+        const h = c.halfHeight(), n = PRISM_SIDES
+        for (const [x, z] of prismCorners(c.radius())) { put([x, -h, z]); put([x, h, z]) }
+        for (let i = 0; i < n; i++) {
+            const a = base + 2 * i, b = base + 2 * ((i + 1) % n)
+            indices.push(a, a + 1, b + 1, a, b + 1, b)
+            // Each end, as a fan from its first corner.
+            if (i > 0 && i < n - 1) indices.push(base, a, b, base + 1, b + 1, a + 1)
+        }
+        return
+    }
+    const h = halfExtentsOf(c)
     for (const [x, y, z] of BOX_CORNERS) put([x * h[0], y * h[1], z * h[2]])
     for (const i of BOX_FACES) indices.push(base + i)
 }
 
 /**
- * A box body's inside, for a box standing upright (turned about y alone):
- * its footprint's corners in x and z, and its bottom and top. A sphere or
- * capsule stands in as its bounding box, as in its triangles. A mesh or a
- * heightfield has no inside oj knows.
+ * A body's inside, for a box or a cylinder standing upright (turned about y
+ * alone): its footprint's corners in x and z, and its bottom and top. A
+ * sphere or capsule stands in as its bounding box and a cylinder as a prism,
+ * as in its triangles. A mesh or a heightfield has no inside oj knows.
  */
 function solidOf(body: Body3): NavSolid | undefined {
     if (body.kind === "mesh" || body.kind === "heightfield") return undefined
     const c = body.collider()
     const q = c.rotation(), t = c.translation()
     if (Math.abs(rotate(q, [0, 1, 0])[1] - 1) > 1e-6) return undefined
-    const h = halfExtentsOf(c)
+    const round = body.kind === "cylinder", h = round ? [0, c.halfHeight(), 0] : halfExtentsOf(c)
+    const footprint = round ? prismCorners(c.radius()) : [[-h[0]!, -h[2]!], [h[0]!, -h[2]!], [h[0]!, h[2]!], [-h[0]!, h[2]!]] as const
     const poly: number[] = []
-    for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
-        const p = rotate(q, [x * h[0], 0, z * h[2]])
+    for (const [x, z] of footprint) {
+        const p = rotate(q, [x, 0, z])
         poly.push(p[0] + t.x, p[2] + t.z)
     }
-    return { poly, ymin: t.y - h[1], ymax: t.y + h[1] }
+    return { poly, ymin: t.y - h[1]!, ymax: t.y + h[1]! }
+}
+
+/** Sides of the prism that stands in for a cylinder in a navigation mesh. */
+const PRISM_SIDES = 16
+
+/** The prism's corners round the axis, x and z: its sides touch the round one, so no path cuts through. */
+function prismCorners(radius: number): [number, number][] {
+    const r = radius / Math.cos(Math.PI / PRISM_SIDES)
+    return Array.from({ length: PRISM_SIDES }, (_, i) => {
+        const a = (i / PRISM_SIDES) * Math.PI * 2
+        return [Math.cos(a) * r, Math.sin(a) * r]
+    })
 }
 
 const BOX_CORNERS: readonly Vec3[] = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]]

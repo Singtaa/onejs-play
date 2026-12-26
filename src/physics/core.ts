@@ -14,7 +14,7 @@
  * axis) are never scaled.
  */
 
-import { counterclockwise, hull, sight, type Part } from "./sight"
+import { ROUND, counterclockwise, hull, sight, type Part } from "./sight"
 import { heightfieldTriangles } from "../physics3d/heightfield"
 
 // ---------- what a dimension supplies ----------
@@ -166,7 +166,7 @@ export class ShapeCore<V extends readonly number[], R> {
         private readonly dim: Dim<V, R, unknown>,
         private readonly engine: () => any,
         readonly kind: string,
-        /** World units: a box's size, a ball's radius, a capsule's radius and height. */
+        /** World units: a box's size, a ball's radius, a capsule's or cylinder's radius and height. */
         readonly dims: readonly number[],
     ) {}
 
@@ -178,7 +178,8 @@ export class ShapeCore<V extends readonly number[], R> {
 
     /** Half the smallest size across, in world units: how finely `clearSpot` searches round it. */
     smallestHalf(): number {
-        return this.kind === "box" ? Math.min(...this.dims) / 2 : this.dims[0]!
+        if (this.kind === "box") return Math.min(...this.dims) / 2
+        return this.kind === "cylinder" ? Math.min(this.dims[0]!, this.dims[1]! / 2) : this.dims[0]!
     }
 
     raycast(from: V, to: V, place: { at?: V, rotation?: R } = {}): HitOf<V> | null {
@@ -244,7 +245,7 @@ const SIGHT_ARC = 128
 type LocalShape =
     | { kind: "box", half: EVec }
     | { kind: "ball", r: number }
-    | { kind: "capsule", r: number, half: number }
+    | { kind: "capsule" | "cylinder", r: number, half: number }
     | { kind: "mesh" | "outline", verts: Float32Array, idx: Uint32Array | undefined }
     | { kind: "hull", verts: Float32Array }
 
@@ -275,6 +276,39 @@ function capsuleRay(a: EVec, b: EVec, r: number, ox: number, oy: number, oz: num
         if (disc >= 0) { const t = -hb - Math.sqrt(disc); if (t >= 0 && t < best) best = t }
     }
     return best
+}
+
+/**
+ * Corners (x, z) of the cut a level plane `dy` above its middle makes across
+ * a tilted cylinder: an ellipse, cut short where the plane leaves by a flat
+ * end. Along the cut, `u` runs the way the axis leans and `w` is how far off
+ * the axis that is, up the lean, so the cut is `sqrt(r^2 - w^2)` wide to
+ * either side.
+ */
+function cylinderCut(r: number, half: number, axis: EVec, dy: number): number[] {
+    const flip = axis[1]! < 0 ? -1 : 1
+    const ny = axis[1]! * flip, nh = Math.hypot(axis[0]!, axis[2]!)
+    const ux = axis[0]! * flip / nh, uz = axis[2]! * flip / nh
+    const from = (-half - dy * ny) / nh, to = (half - dy * ny) / nh
+    const pts: number[] = []
+    const put = (u: number, across: number) => pts.push(ux * u - uz * across, uz * u + ux * across, ux * u + uz * across, uz * u - ux * across)
+    if (ny < 1e-9) {
+        if (Math.abs(dy) >= r) return pts
+        const across = Math.sqrt(r * r - dy * dy)
+        put(from, across); put(to, across)
+        return pts
+    }
+    const angle = (u: number) => Math.asin(Math.min(1, Math.max(-1, (u * ny - dy * nh) / r)))
+    const a = angle(from), b = angle(to)
+    if (b - a < 1e-9) return pts
+    // The ellipse is a circle drawn out to r / ny along the lean: enough corners that its longest chord stays within ROUND of it.
+    const long = r / ny
+    const n = Math.min(64, Math.ceil((b - a) / (long > ROUND ? 2 * Math.acos(1 - ROUND / long) : Math.PI)))
+    for (let k = 0; k <= n; k++) {
+        const phi = a + (b - a) * k / n
+        put((r * Math.sin(phi) + dy * nh) / ny, r * Math.cos(phi))
+    }
+    return pts
 }
 
 type Thing<V extends readonly number[], R, A> = BodyCore<V, R, A> | CharacterCore<V, R, A>
@@ -632,6 +666,7 @@ export class WorldCore<V extends readonly number[], R, A> {
         if (type === T.Cuboid) shape = { kind: "box", half: this.dim.a(c.halfExtents()) }
         else if (type === T.Ball) shape = { kind: "ball", r: c.radius() }
         else if (type === T.Capsule) shape = { kind: "capsule", r: c.radius(), half: c.halfHeight() }
+        else if (type === T.Cylinder) shape = { kind: "cylinder", r: c.radius(), half: c.halfHeight() }
         else if (type === T.TriMesh) shape = { kind: "mesh", verts: c.vertices(), idx: c.indices() }
         else if (type === T.Polyline) shape = { kind: "outline", verts: c.vertices(), idx: c.indices() }
         else if (type === T.ConvexPolygon) shape = { kind: "hull", verts: c.vertices() }
@@ -721,6 +756,15 @@ export class WorldCore<V extends readonly number[], R, A> {
             const r = s.r
             parts.push({ kind: "exact", cx: t[0]!, cz: t[2]!, r: s.half * Math.hypot(axis[0]!, axis[2]!) + r,
                 hit: (ox, oz, dx, dz) => capsuleRay(a, b, r, ox, h, oz, dx, dz) })
+        } else if (s.kind === "cylinder") {
+            const axis = d.rotate(rot, [0, 1, 0])
+            if (Math.abs(axis[1]!) > 1 - 1e-9) {
+                if (Math.abs(h - t[1]!) < s.half) parts.push({ kind: "circle", cx: t[0]!, cz: t[2]!, r: s.r })
+                return
+            }
+            const pts = cylinderCut(s.r, s.half, axis, h - t[1]!)
+            for (let i = 0; i < pts.length; i += 2) { pts[i]! += t[0]!; pts[i + 1]! += t[2]! }
+            if (pts.length >= 6) parts.push({ kind: "convex", pts: hull(pts) })
         } else if (s.kind === "mesh") {
             // Each triangle the plane crosses leaves a segment.
             const v = s.verts, w: EVec[] = []

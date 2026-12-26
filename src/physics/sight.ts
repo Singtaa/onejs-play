@@ -26,7 +26,7 @@ export type Part =
 /** Radians either side of a corner: 30 µm at 30 m. */
 const EPS = 1e-6
 /** How far a round face's chord may fall inside it, in metres. */
-const ROUND = 0.005
+export const ROUND = 0.005
 const TAU = Math.PI * 2
 /** Slices of the turn a ray looks in, to test only what lies in its direction. */
 const BINS = 64

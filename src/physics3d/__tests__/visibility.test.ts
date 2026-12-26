@@ -169,6 +169,35 @@ describe("visibility", () => {
         expect(wrong).toBe(0)
     })
 
+    it("agrees with canSee among cylinders: upright, lying, leaning, and a tilted disc cut near its rim", async () => {
+        const w = await createWorld()
+        w.cylinder({ at: [5, 1, 2], radius: 1.2, height: 2.4 })
+        w.cylinder({ at: [-4, 1, 4], radius: 1, height: 3, rotation: { roll: 90, yaw: 25 } })
+        w.cylinder({ at: [2, 1, -5], radius: 0.7, height: 4, rotation: { pitch: 60, yaw: 30 } })
+        w.cylinder({ at: [-5, 1, -3], radius: 2, height: 0.3, rotation: { roll: 65, yaw: 70 } })
+        w.cylinder({ at: [6, 0.1, -2], radius: 1.5, height: 0.2, rotation: { pitch: -55 } })
+        w.cylinder({ at: [0, 1.3, 6], radius: 1, height: 1, rotation: { pitch: 160, yaw: 10 } })
+        // Their middles far enough off that the look passes over or under them.
+        w.cylinder({ at: [3, 4, 3], radius: 1, height: 3, rotation: { pitch: 80 } })
+        w.cylinder({ at: [-3, 4, 0], radius: 1, height: 3 })
+        w.cylinder({ at: [-2, -1, -2], radius: 1, height: 2, rotation: { roll: 90 } })
+        const eye: Vec3 = [0.2, 0, -0.4]
+        const { outline, reaches } = w.visibility(eye, { within: 16, height: 1.2 })
+        let checked = 0, wrong = 0, seed = 11
+        const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+        for (let i = 0; i < 6000; i++) {
+            const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * 15.5
+            const x = eye[0] + Math.cos(a) * r, z = eye[2] + Math.sin(a) * r
+            if (edgeDistance(outline, x, z) < 0.02) continue
+            checked++
+            if (inside(outline, x, z) !== w.canSee([eye[0], 1.2, eye[2]], [x, 1.2, z])) wrong++
+        }
+        expect(checked).toBeGreaterThan(5500)
+        expect(wrong).toBe(0)
+        // Every one the plane crosses hides something: none was missed.
+        expect(new Set(reaches.filter((b) => b !== null)).size).toBe(6)
+    })
+
     it("follows a static box moved by hand, and a restore", async () => {
         const w = await createWorld()
         const wall = w.box({ at: [5, 1, 0], size: [1, 2, 4] })

@@ -5,8 +5,8 @@
  *     bot.path = nav.path(bot.position, goal)
  *
  * Recast turns every static body into a navigation mesh, the walkable floor
- * shrunk by the walker's radius, with no floor inside an upright box, sphere
- * or capsule, and Detour finds the shortest way across it.
+ * shrunk by the walker's radius, with no floor inside an upright box, sphere,
+ * capsule or cylinder, and Detour finds the shortest way across it.
  * The same pair most engines ship, Unity's included, here as WebAssembly
  * through src/wasm.ts like the physics engine. Built once: a level that
  * changes builds a new one.
@@ -282,14 +282,16 @@ export function buildNavTile(R: Recast, ctx: any, base: any, verts: ArrayLike<nu
         R.filterLedgeSpans(ctx, config.walkableHeight, config.walkableClimb, hf)
         R.filterWalkableLowHeightSpans(ctx, config.walkableHeight, hf)
         if (!R.buildCompactHeightfield(ctx, config.walkableHeight, config.walkableClimb, hf, chf)) throw new Error("the compact heightfield")
-        const markBox = (xz: readonly number[], hmin: number, hmax: number, area: number) => {
+        const mark = (xz: readonly number[], hmin: number, hmax: number, area: number) => {
             const poly = new R.VerticesArray()
-            poly.copy([xz[0]!, 0, xz[1]!, xz[2]!, 0, xz[3]!, xz[4]!, 0, xz[5]!, xz[6]!, 0, xz[7]!])
-            R.markConvexPolyArea(ctx, poly, 4, hmin, hmax, area, chf)
+            const corners: number[] = []
+            for (let i = 0; i < xz.length; i += 2) corners.push(xz[i]!, 0, xz[i + 1]!)
+            poly.copy(corners)
+            R.markConvexPolyArea(ctx, poly, xz.length / 2, hmin, hmax, area, chf)
             poly.destroy()
         }
-        for (const s of solids) markBox(s.poly, s.ymin - ch, s.ymax - ch * 2, RC_NULL_AREA)
-        for (const a of areas) markBox(a.poly, a.hmin, a.hmax, a.area)
+        for (const s of solids) mark(s.poly, s.ymin - ch, s.ymax - ch * 2, RC_NULL_AREA)
+        for (const a of areas) mark(a.poly, a.hmin, a.hmax, a.area)
         if (!R.erodeWalkableArea(ctx, config.walkableRadius, chf)) throw new Error("eroding")
         if (!R.buildDistanceField(ctx, chf)) throw new Error("the distance field")
         if (!R.buildRegions(ctx, chf, config.borderSize, config.minRegionArea, config.mergeRegionArea)) throw new Error("regions")
