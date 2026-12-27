@@ -444,12 +444,11 @@ describe("the boot both documents inline", () => {
             report: "function report(type, payload) { globalThis.reported = [type, payload] }",
         })
         expect(script).toContain("\"https://play.example.test/runtime/1.0.0/PlayContainer.loader.js\"")
-        expect(script).toContain("__ojPlay.load(source, manifest)")
         expect(script).toContain("const manifest = {\"name\":\"Pop\"")
         expect(script).toContain("report(\"ready\", { ms })")
         expect(script).toContain("function bundle()")
         // The parts a caller does not supply are declared here, once.
-        expect(script).toContain("function startGame(source)")
+        expect(script).toContain("function startGame(source, hand = (code) => globalThis.__ojPlay.load(code, manifest))")
         expect(script).toContain("let loadedSource = null")
         // Parseable as a script: a syntax error here is every game on the site not starting.
         expect(() => new Function(script)).not.toThrow()

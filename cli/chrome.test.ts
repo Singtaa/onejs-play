@@ -184,7 +184,7 @@ describe("Chrome's own log", () => {
 
     // macOS keeps the stream of a Chrome that was killed while it played.
     it.skipIf(process.platform === "win32")("whose caller has gone is asked to quit first when it plays sound, and killed at once when it does not", async () => {
-        const folder = fs.mkdtempSync(path.join(os.tmpdir(), "oj-watch-"))
+        const folder = makeTemp("oj-watch-")
         const gone = spawnSync("true").pid
         const ended = async (sound: string) => {
             const mark = path.join(folder, `quit-${sound}`), up = path.join(folder, `up-${sound}`)
