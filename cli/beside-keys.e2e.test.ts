@@ -100,6 +100,17 @@ describe("the keys, in a browser", () => {
         for (let i = 0; i < 100 && !await run(holder, "globalThis.up === true"); i++) await wait(100)
         const give = () => browser.eval("game.focus()"), type = () => browser.eval("game.blur(); code.focus()")
 
+        // Chrome gives every click to the page around the frame until the frame is known to it: 0.7 to 2.1 s after this
+        // page is up on a Windows runner (December 2026), with no new code in sight.
+        await browser.eval("globalThis.outside = true; addEventListener('mousedown', () => { outside = true })")
+        for (const from = Date.now(); await browser.eval("outside");) {
+            expect(Date.now() - from, "no click reached the frame").toBeLessThan(30_000)
+            await browser.eval("outside = false")
+            await click(300, 200)
+            await wait(100)
+        }
+        await type()
+
         await give()
         expect(await keysOnce(0, holder, null)).toBe(0)
         await run(holder, "beside.swap('two').then(() => 1)")
@@ -114,7 +125,6 @@ describe("the keys, in a browser", () => {
         await give()
         expect(await keysOnce(0, holder, second)).toBe(0)
 
-        await browser.eval("addEventListener('mousedown', () => { outside = true })")
         // A click in the very frame the new code is shown in: the browser may still give it to the cart that leaves.
         for (let on = 1, i = 0; i < 6; i++, on = 1 - on) {
             await type()
@@ -124,7 +134,10 @@ describe("the keys, in a browser", () => {
             await click(300, 200)
             await wait(300)
             // Or to the page around both, about once in forty (Windows, December 2026), where nothing of ours hears it.
-            if (await browser.eval("outside")) await click(300, 200)
+            if (await browser.eval("outside")) {
+                console.log(`the keys: click ${i} as new code came in went to the page around the cart`)
+                await click(300, 200)
+            }
             expect(await keysOnce(on, holder, second)).toBe(on)
         }
     }, 60_000)
