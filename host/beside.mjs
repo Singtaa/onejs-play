@@ -193,8 +193,7 @@ const words = {
         tell("swapped", { ms })
     },
     ask({ name }) {
-        const value = name === "keys" ? document.hasFocus()
-            : name === "alone" ? heavy() || sockets.size > 0
+        const value = name === "alone" ? heavy() || sockets.size > 0
             : name === "pipelines" && prewarm().recorded ? prewarm().recorded()
             : name === "drawn" && prewarm().drawn ? prewarm().drawn() : null
         tell("answer " + name, { value })
@@ -298,22 +297,10 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
     hold.style.cssText = "position:absolute;inset:0;z-index:0"
     into.append(hold)
     // Given the keys, this document hands them on: the frame it gave them to last may lie underneath, and a frame that is the active one already takes them only after a blur.
-    // A click in the cart brings the cart its keys without this, and a blur sent across them on their way there leaves nobody with them.
-    // So the cart is asked first, twice, and what it was given is looked at again.
-    let handing = false
-    addEventListener("focus", async () => {
-        if (handing) return
-        handing = true
-        try {
-            for (let i = 0; i < 40 && document.hasFocus() && shown !== null; i++) {
-                if (await ask("keys")) return
-                if (i % 4 === 1) { shown.element.blur(); shown.element.focus() }
-                await new Promise((ok) => setTimeout(ok, 16))
-            }
-        } catch {
-            // A cart that does not answer has no use for the keys yet.
-        } finally { handing = false }
-    })
+    // A moment later, and only if the keys are still here: the browser is not done giving them to this document while it says so, and a frame given them then loses them again.
+    let keys = false
+    addEventListener("blur", () => { keys = false })
+    addEventListener("focus", () => { keys = true; setTimeout(() => { if (keys && shown !== null) { shown.element.blur(); shown.element.focus() } }) })
     const held = () => document.pointerLockElement === hold
     const tellLock = (refused) => { if (shown !== null) shown.say("locked", { on: held(), refused }) }
     document.addEventListener("pointerlockchange", () => tellLock(false))
