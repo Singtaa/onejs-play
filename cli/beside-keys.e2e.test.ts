@@ -53,12 +53,17 @@ async function keys(holder: string, second: string | null) {
     const other = second !== null && await run(second, has)
     return first && other ? "both" : first ? 0 : other ? 1 : "none"
 }
+/** Each document's own word on the keys, from the outer page in: whether it has the focus, and what in it. */
+async function chain(holder: string, second: string | null) {
+    const own = "document.hasFocus() + ' ' + (document.activeElement?.id || document.activeElement?.getAttribute('src') || document.activeElement?.tagName)"
+    return `page ${await browser.eval(own)}, holder ${await run(holder, own)}, first ${await run(holder, `frames[0].eval(${JSON.stringify(own)})`)}, second ${second === null ? "not up" : await run(second, own)}`
+}
 /** The same once `want` has them, or after 10 s whoever does. Late is said: a busy machine is slow to hand them over. */
 async function keysOnce(want: number, holder: string, second: string | null) {
     const from = Date.now()
     let has = await keys(holder, second)
     for (; has !== want && Date.now() - from < 10_000;) has = await keys(holder, second)
-    if (Date.now() - from > 1000) console.log(`the keys: ${has} after ${Date.now() - from} ms, ${want} wanted`)
+    if (Date.now() - from > 1000) console.log(`the keys: ${has} after ${Date.now() - from} ms, ${want} wanted: ${await chain(holder, second)}`)
     return has
 }
 async function click(x: number, y: number) {
