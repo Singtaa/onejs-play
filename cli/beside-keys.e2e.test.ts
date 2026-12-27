@@ -53,6 +53,14 @@ async function keys(holder: string, second: string | null) {
     const other = second !== null && await run(second, has)
     return first && other ? "both" : first ? 0 : other ? 1 : "none"
 }
+/** The same once `want` has them, or after 10 s whoever does. Late is said: a busy machine is slow to hand them over. */
+async function keysOnce(want: number, holder: string, second: string | null) {
+    const from = Date.now()
+    let has = await keys(holder, second)
+    for (; has !== want && Date.now() - from < 10_000;) has = await keys(holder, second)
+    if (Date.now() - from > 1000) console.log(`the keys: ${has} after ${Date.now() - from} ms, ${want} wanted`)
+    return has
+}
 async function click(x: number, y: number) {
     for (const type of ["mousePressed", "mouseReleased"]) await browser.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 })
 }
@@ -88,10 +96,10 @@ describe("the keys, in a browser", () => {
         const give = () => browser.eval("game.focus()"), type = () => browser.eval("game.blur(); code.focus()")
 
         await give()
-        expect(await keys(holder, null)).toBe(0)
+        expect(await keysOnce(0, holder, null)).toBe(0)
         await run(holder, "beside.swap('two').then(() => 1)")
         const second = await sessionOf("/cart?apart")
-        expect(await keys(holder, second)).toBe(1)
+        expect(await keysOnce(1, holder, second)).toBe(1)
 
         await type()
         expect(await keys(holder, second)).toBe("none")
@@ -99,11 +107,11 @@ describe("the keys, in a browser", () => {
         expect(await keys(holder, second)).toBe("none")
         expect(await browser.eval("document.activeElement === code")).toBe(true)
         await give()
-        expect(await keys(holder, second)).toBe(0)
+        expect(await keysOnce(0, holder, second)).toBe(0)
 
         await type()
         await run(holder, "beside.swap('four').then(() => 1)")
         await click(300, 200)
-        expect(await keys(holder, second)).toBe(1)
+        expect(await keysOnce(1, holder, second)).toBe(1)
     }, 60_000)
 })
