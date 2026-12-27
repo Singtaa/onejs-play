@@ -34,7 +34,7 @@ import type { BakeItem } from "./light/bake"
 import type { BakeOptionValues } from "./light/record"
 import { sceneBaker } from "./light/scene-bake"
 import { sha256 } from "./light/sha256"
-import { makeGpuParticles, type GpuParticles, type GpuParticlesOptions } from "./gpu-particles"
+import { fromBits, makeGpuParticles, type GpuParticles, type GpuParticlesOptions } from "./gpu-particles"
 
 // Type-level redeclaration only, so dynamic host globals typecheck.
 // eslint-disable-next-line no-shadow-restricted-names
@@ -1058,6 +1058,37 @@ export interface Scene {
      * `GpuParticlesOptions` for the source's bindings, and `GpuParticles` for stepping.
      */
     gpuParticles(options: GpuParticlesOptions): GpuParticles
+    /** Whether this engine has `turnJoints` and `readJoints`. */
+    readonly canTurnJoints: boolean
+    /**
+     * Turns joints of any actors on top of what their clips do, for this frame
+     * only: a cape that swings, a head that looks at somebody. One array for
+     * all of them, six numbers a turn: the actor's `id`, the joint's place in
+     * `model.joints`, and a quaternion x, y, z, w.
+     *
+     *     const cape = model.joints.indexOf("cape_01")
+     *     turns.set([actor.id, cape, q.x, q.y, q.z, q.w], at)
+     *     if (scene.canTurnJoints) scene.turnJoints(turns)
+     *
+     * A turn is about the joint's origin and in the actor's own frame: x to its
+     * right, y up, z ahead, however it faces in the world. Parents turn before
+     * what hangs on them, which is carried along and then takes its own turn, so
+     * each joint of a chain is given only its own bend. What is attached to a
+     * joint goes with it. Call it every frame: a joint left out is as its clip
+     * has it. Several calls in a frame add up, the last winning for a joint. An
+     * actor out of sight is left alone. Does nothing without `canTurnJoints`.
+     */
+    turnJoints(turns: Float32Array): void
+    /**
+     * Where joints are and how they face as the clips have them, without the
+     * turns of `turnJoints`, as the last frame drawn had them: what a swing is
+     * worked out from. Two numbers an ask, the actor's `id` and the joint's place
+     * in `model.joints`; seven an answer into `out`, x, y, z and a quaternion
+     * x, y, z, w, in the actor's own frame, in metres with its scale counted in.
+     * All zeros for an actor or a joint that is not there, and without
+     * `canTurnJoints`. Ask for many in one call. Returns `out`.
+     */
+    readJoints(asks: Float32Array, out: Float32Array): Float32Array
     pointLight(options: PointLightOptions): PointLight
     /**
      * Bakes the light that bounces round the scene into its static actors and
@@ -2253,6 +2284,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         }
     }
     const stopFrameEnd = runtime?.onFrameEnd(sendMoves)
+    const canTurnJoints = () => bridgeHas(b, "TurnJoints", () => b.TurnJoints(NO_FLOATS))
 
     // Animation updates itself in play mode; the edit-mode preview has to step it.
     const preview = globalThis.__isPlaying === false
@@ -3107,6 +3139,20 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         texture,
         depth,
         gpuParticles: (o: GpuParticlesOptions) => makeGpuParticles(b, o, () => !disposed),
+        get canTurnJoints() { return canTurnJoints() },
+        turnJoints(turns) {
+            if (!(turns instanceof Float32Array) || turns.length % 6 !== 0) throw new Error("[oj] scene.turnJoints takes a Float32Array of six numbers a turn: actor.id, the joint's place in model.joints, and a quaternion x, y, z, w")
+            if (turns.length > 0 && !disposed && canTurnJoints()) b.TurnJoints(turns)
+        },
+        readJoints(asks, out) {
+            if (!(asks instanceof Float32Array) || asks.length % 2 !== 0) throw new Error("[oj] scene.readJoints takes a Float32Array of two numbers a joint: actor.id and the joint's place in model.joints")
+            const numbers = asks.length / 2 * 7
+            if (!(out instanceof Float32Array) || out.length < numbers) throw new Error(`[oj] scene.readJoints: out holds seven numbers a joint, so a Float32Array of ${numbers} here`)
+            if (asks.length === 0) return out
+            if (disposed || !canTurnJoints()) return out.fill(0, 0, numbers)
+            out.set(new Float32Array(fromBits(b.ReadJoints(asks))))
+            return out
+        },
         pointLight,
         bake: ((first?: string | BakeOptions, options?: BakeOptions) => { sendMoves(); return baker.bake(first, options) }) as Scene["bake"],
         clearLight: baker.clearLight,

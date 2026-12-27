@@ -583,6 +583,13 @@ Three things that are not obvious from the code:
   without one makes none of these calls. A host without them refuses
   `scene.splatPicture`, before anything is made. The bake reads the vertices'
   paint, not the picture's.
+- **Joints turn on top of a clip.** `scene.turnJoints(turns)` is one
+  `TurnJoints(array)` crossing as it is called, six floats a turn, and the
+  bridge makes the turns after Unity's clips and before anything draws, for
+  that frame. `scene.readJoints(asks, out)` is `ReadJoints(array)`, whose seven
+  floats a joint come back as their bits in text, as `gpuParticles`' reads do.
+  `scene.canTurnJoints` asks the host once, with an empty array, the first time
+  any of the three is used. A host without them turns nothing and reads zeros.
 - **`unlit` and `blend` are looks too.** `SetMeshUnlit(id)`, and
   `SetMeshAdditive(id)` for `"add"` or `SetMeshPremultiplied(id, texture)`
   for `"premultiplied"` (false) and `"premultipliedTexture"` (true), run

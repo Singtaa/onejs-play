@@ -98,7 +98,7 @@ function toBits(data: Float32Array | Uint32Array | Int32Array): string {
 }
 
 /** The bytes `bits` spells, as OneJS's BufferBits writes them. */
-function fromBits(bits: string): ArrayBuffer {
+export function fromBits(bits: string): ArrayBuffer {
     if (bits === "") return new ArrayBuffer(0)
     return Int32Array.from(bits.split(","), Number).buffer
 }
