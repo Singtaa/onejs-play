@@ -162,6 +162,49 @@ describe(`npm install -g ${PACKAGE}`, () => {
         expect(checked.code, checked.out).toBe(0)
     }, 180_000)
 
+    // The other way round: the versions a cart had the day it was made, in its lock, and npm
+    // choosing what else has to move when its owner updates ojplay and nothing else.
+    it("type-checks and builds in a cart made with 0.21.2 whose owner updates ojplay alone", async () => {
+        const cart = path.join(work, "made-with-0212")
+        fs.mkdirSync(cart)
+        const npm = (...args: string[]) => {
+            const r = spawnSync(NPM, [...args, "--no-audit", "--no-fund"], { cwd: cart, encoding: "utf8", env: env(), shell: WINDOWS })
+            expect(r.status, `npm ${args.join(" ")}\n${r.stderr}`).toBe(0)
+        }
+        const has = (name: string) => JSON.parse(fs.readFileSync(path.join(cart, "node_modules", name, "package.json"), "utf8")).version as string
+        npm("install", "--prefix", typed(path.join(work, "old")), "ojplay@0.21.2")
+        const made = spawnSync(process.execPath, [path.join(work, "old", "node_modules", "ojplay", "cli", "oj.mjs"), "new", "game"], { cwd: cart, encoding: "utf8", env: env() })
+        expect(made.status, made.stderr).toBe(0)
+        for (const file of fs.readdirSync(path.join(cart, "game"))) fs.renameSync(path.join(cart, "game", file), path.join(cart, file))
+        npm("install", "--save-dev", "onejs-react@0.4.8", "onejs-unity@0.11.3")
+        expect([has(PACKAGE), has("onejs-react"), has("onejs-unity")]).toEqual(["0.21.2", "0.4.8", "0.11.3"])
+
+        npm("install", "--save-dev", typed(tarball))
+        expect(has(PACKAGE)).toBe(OWN.version)
+        const checked = await ojplay(["typecheck"], cart)
+        expect(checked.code, checked.out).toBe(0)
+        const built = await ojplay(["build"], cart)
+        expect(built.code, built.out).toBe(0)
+    }, 240_000)
+
+    // A program reads through a pipe or a socket, which holds 8 KB on a Mac and about 200 KB on Linux; a file takes everything at once.
+    it("gives a program that reads it the whole help and a long error list, as a file gets them", async () => {
+        const cart = path.join(work, "many-errors")
+        fs.mkdirSync(cart)
+        fs.writeFileSync(path.join(cart, "oj.json"), JSON.stringify({ schema: 1, name: "many errors", entry: "main.tsx" }))
+        fs.writeFileSync(path.join(cart, "main.tsx"), Array.from({ length: 9000 }, (_, i) => `import "./not-here-${i}-${"x".repeat(60)}"`).join("\n"))
+        for (const [args, least] of [[["--help"], 8192], [["build"], 300_000]] as const) {
+            const read = await ojplay([...args], cart)
+            const file = path.join(work, `${args[0]}.txt`)
+            const fd = fs.openSync(file, "w")
+            const written = spawnSync(typed(bin), [...args], { cwd: cart, env: env(), shell: WINDOWS, stdio: ["ignore", fd, fd] })
+            fs.closeSync(fd)
+            const whole = fs.readFileSync(file, "utf8")
+            expect(whole.length, args[0]).toBeGreaterThan(least)
+            expect([read.code, read.out.length], args[0]).toEqual([written.status, whole.length])
+        }
+    }, 120_000)
+
     // git starts ojplay by the path written into the clone's config and hook, and
     // here that path has a space in it (temp-with-space.ts).
     it("is started by git for a stored file and a push, from the folder it is installed in", async () => {
