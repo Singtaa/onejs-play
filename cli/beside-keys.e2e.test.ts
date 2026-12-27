@@ -16,7 +16,7 @@ canvas.onmousedown = () => canvas.focus()
 addEventListener("message", ({ data: { source, type, payload } }) => {
     if (source !== "oj-host") return
     if (type === "first") tell(payload.source === null ? "empty" : "ready", { ms: 1, apart: location.search.includes("apart"), beside: true })
-    if (type === "ask") tell("answer " + payload.name, { value: payload.name === "drawn" ? null : false })
+    if (type === "ask") tell("answer " + payload.name, { value: payload.name === "drawn" ? null : payload.name === "keys" ? document.hasFocus() : false })
     if (type === "leave") tell("left", { left: { state: "s", now: 1, held: [] }, touched: true, focused: document.hasFocus() })
     if (type === "start") { tell("started", { ms: 1 }); tell("live") }
     if (type === "shown" && payload.focus) { window.focus(); canvas.focus() }

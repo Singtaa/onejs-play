@@ -307,21 +307,62 @@ describe("the keys", () => {
         expect(active).toBe(frames[0]!.element)
     })
 
+    /** The keys come back to the page. The cart says it has them once `has` does. Every element given or relieved of them, in order. */
+    async function comeBack(has: () => boolean) {
+        const moves: string[] = []
+        for (const [i, { element }] of frames.entries()) for (const what of ["focus", "blur"] as const) {
+            const real = element[what] as () => void
+            element[what] = () => { moves.push(what + " " + i); real() }
+        }
+        const ask = answers.ask!
+        answers.ask = (f, payload) => payload.name === "keys" ? f.tell("answer keys", { value: has() }) : ask(f, payload)
+        pageHasKeys = true
+        for (const fn of listeners.focus!) fn({})
+        return moves
+    }
+
     it("go to the cart that shows when they come back to the page", async () => {
         await typingBeside(true)
-        for (const fn of listeners.focus!) fn({})
+        const moves = await comeBack(() => active === frames[1]!.element)
         // Not yet: given on from within the event, the browser takes them away again (beside-keys.e2e.test.ts).
-        expect(active).toBe(frames[0]!.element)
-        vi.advanceTimersByTime(1)
+        expect(moves).toEqual([])
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(moves).toEqual(["blur 1", "focus 1"])
         expect(active).toBe(frames[1]!.element)
     })
 
-    it("are left alone when they went on at once, to a cart that was clicked", async () => {
+    it("are left alone when a click brought them to the cart, though it hears of them a moment late", async () => {
         await typingBeside(true)
+        let asked = 0
+        const moves = await comeBack(() => ++asked > 1)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(moves).toEqual([])
+    })
+
+    it("are given again when the cart lost them on the way", async () => {
+        await typingBeside(true)
+        let asked = 0
+        const moves = await comeBack(() => ++asked > 4)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(moves).toEqual(["blur 1", "focus 1"])
+        asked = -8
         for (const fn of listeners.focus!) fn({})
-        for (const fn of listeners.blur!) fn({})
-        vi.advanceTimersByTime(1)
-        expect(active).toBe(frames[0]!.element)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(moves.length).toBeGreaterThan(4)
+    })
+
+    it("are not taken from somebody who went on typing elsewhere, nor asked for ever", async () => {
+        await typingBeside(true)
+        const moves = await comeBack(() => false)
+        pageHasKeys = false
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(moves).toEqual([])
+        pageHasKeys = true
+        for (const fn of listeners.focus!) fn({})
+        await vi.advanceTimersByTimeAsync(5000)
+        const all = moves.length
+        await vi.advanceTimersByTimeAsync(5000)
+        expect(moves.length).toBe(all)
     })
 
     it("are the new cart's in a page of its own, though the save was made in another window", async () => {
