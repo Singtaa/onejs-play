@@ -597,6 +597,9 @@ Three things that are not obvious from the code:
   mesh whatever its alpha. A blend is refused with a cutout, a splat or
   depthOnly, unlit with depthOnly, before anything is made; a blended mesh
   is left out of `bakeItems` with the depth-only ones.
+- **`under` is a place in the order.** `SetMeshUnder(id)` puts a see-through
+  mesh one render queue before the other see-through things, and is refused on
+  a mesh that draws opaque. `scene.canDrawUnder` asks the host once.
 - **`actor.light`** is `SetActorLight(id, ambient rgb, color rgb, intensity, x, y, z)`,
   sRGB, the direction the way it shines, sent at spawn only when given and
   again on each set; `null` is `ClearActorLight(id)`. A host without the call

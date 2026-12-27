@@ -253,6 +253,15 @@ export interface MeshModelOptions extends MeshData {
      */
     blend?: "alpha" | "add" | "premultiplied" | "premultipliedTexture"
     /**
+     * Draws a see-through mesh right after the opaque ones and before every
+     * other see-through thing, however near it is: a layer of rock or snow on
+     * the ground, which the water over it then covers. See-through things are
+     * otherwise drawn from the farthest to the nearest. It needs a `color`
+     * with an alpha below 1, or a `blend` other than `"alpha"`. Ask
+     * `scene.canDrawUnder` first: an older engine refuses it.
+     */
+    under?: boolean
+    /**
      * How far each vertex sways in the scene's wind, one a vertex, in the
      * model's own units at a wind strength of 1: 0 at a trunk's foot, about
      * 0.3 at a crown's rim. Moved on the GPU, so a wood of scattered copies
@@ -1058,6 +1067,8 @@ export interface Scene {
      * `GpuParticlesOptions` for the source's bindings, and `GpuParticles` for stepping.
      */
     gpuParticles(options: GpuParticlesOptions): GpuParticles
+    /** Whether this engine has a mesh's `under`. */
+    readonly canDrawUnder: boolean
     /** Whether this engine has `turnJoints` and `readJoints`. */
     readonly canTurnJoints: boolean
     /**
@@ -2284,6 +2295,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         }
     }
     const stopFrameEnd = runtime?.onFrameEnd(sendMoves)
+    const canDrawUnder = () => bridgeHas(b, "SetMeshUnder", () => b.SetMeshUnder(NO_MODEL))
     const canTurnJoints = () => bridgeHas(b, "TurnJoints", () => b.TurnJoints(NO_FLOATS))
 
     // Animation updates itself in play mode; the edit-mode preview has to step it.
@@ -2581,6 +2593,15 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         for (const [given, method, what] of [[unlit, "SetMeshUnlit", "unlit"], [additive, "SetMeshAdditive", "blend \"add\""], [premultiplied, "SetMeshPremultiplied", `blend "${o.blend}"`]] as const) {
             if (given && typeof b[method] !== "function") throw new Error(`[oj] scene.mesh ${what} needs a newer OneJS: this host's ModelBridge cannot draw it (it came with runtime 1.10).`)
         }
+        if (o.under !== undefined && typeof o.under !== "boolean") throw new Error(`[oj] scene.mesh: under is ${o.under}, and is true or false`)
+        if (o.under === true) {
+            const why = "[oj] scene.mesh: under draws a see-through mesh before the others, and"
+            if (draw.depthOnly === true) throw new Error(`${why} a depthOnly mesh draws no colour`)
+            if (o.cutout !== undefined) throw new Error(`${why} a cutout draws it opaque`)
+            if (o.splat !== undefined) throw new Error(`${why} a splat is ground, drawn opaque`)
+            if (!(color[3]! < 1) && !blended) throw new Error(`${why} this one draws opaque (its color's alpha is 1). Give its color an alpha below 1, or blend "add" or "premultiplied".`)
+            if (!canDrawUnder()) throw new Error("[oj] scene.mesh under needs a newer OneJS: this host's ModelBridge cannot draw it. Ask scene.canDrawUnder first.")
+        }
         const fades = o.soften !== undefined || o.deepColor !== undefined
         let fade: [number, number, number, number, number, number] | null = null
         if (fades) {
@@ -2729,6 +2750,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
                 // Before the fades, which take an added or premultiplied mesh whatever its alpha.
                 [additive, () => b.SetMeshAdditive(id), "blend"],
                 [premultiplied, () => b.SetMeshPremultiplied(id, o.blend === "premultipliedTexture"), "blend"],
+                [o.under === true, () => b.SetMeshUnder(id), "under"],
                 [sways, () => swayLayers ? b.SetMeshSwayLayers(id) : b.SetMeshSway(id), "sway"],
                 [surfaceGiven, () => b.SetMeshSurface(id, roughness, metallic), o.roughness !== undefined ? "roughness" : "metallic"],
                 [fade !== null, () => b.SetMeshDepthFade(id, ...fade!), o.soften !== undefined ? "soften" : "deepColor"],
@@ -3139,6 +3161,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         texture,
         depth,
         gpuParticles: (o: GpuParticlesOptions) => makeGpuParticles(b, o, () => !disposed),
+        get canDrawUnder() { return canDrawUnder() },
         get canTurnJoints() { return canTurnJoints() },
         turnJoints(turns) {
             if (!(turns instanceof Float32Array) || turns.length % 6 !== 0) throw new Error("[oj] scene.turnJoints takes a Float32Array of six numbers a turn: actor.id, the joint's place in model.joints, and a quaternion x, y, z, w")

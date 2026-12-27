@@ -29,7 +29,7 @@ function recorder(): any {
                 calls.push([name, ...args])
                 if (name === "Scatter" || name === "ScatterWith" || name === "CreateMesh" || name === "Spawn") return ++next
                 if (name === "SetMesh") return ""
-                if (name === "SetMeshCutout" || name === "SetMeshTwoSided" || name === "SetMeshUnlit" || name === "SetMeshAdditive" || name === "SetMeshPremultiplied" || name === "SetMeshDepthFade" || name === "SetMeshSway" || name === "SetMeshSwayLayers" || name === "SetMeshTexture") return lookAnswer
+                if (name === "SetMeshCutout" || name === "SetMeshTwoSided" || name === "SetMeshUnlit" || name === "SetMeshAdditive" || name === "SetMeshPremultiplied" || name === "SetMeshUnder" || name === "SetMeshDepthFade" || name === "SetMeshSway" || name === "SetMeshSwayLayers" || name === "SetMeshTexture") return lookAnswer
                 if (name === "Height") return 1
                 return undefined
             }
@@ -168,6 +168,41 @@ describe("scene.mesh unlit and blend", () => {
         expect(of("CreateMesh")).toHaveLength(0)
         s.mesh({ ...SQUARE, blend: "alpha" })
         expect(of("CreateMesh"), "the default blend asks for nothing").toHaveLength(1)
+    })
+})
+
+describe("scene.mesh under", () => {
+    const given = () => of("SetMeshUnder").filter((c) => c[1] !== -1)
+
+    it("is set after the blend and before the vertices, only when asked", () => {
+        const s = scene()
+        s.mesh({ ...SQUARE, under: false, blend: "premultiplied" })
+        expect(of("SetMeshUnder"), "not even the question whether the host has it").toHaveLength(0)
+        expect(s.canDrawUnder).toBe(true)
+        const rock = s.mesh({ ...SQUARE, under: true, blend: "premultiplied" })
+        const ice = s.mesh({ ...SQUARE, under: true, color: "#ffffff80" })
+        expect(given()).toEqual([["SetMeshUnder", rock.id], ["SetMeshUnder", ice.id]])
+        expect(calls.filter((c) => c[1] === rock.id).map((c) => c[0]).filter((n) => ["SetMeshPremultiplied", "SetMeshUnder", "SetMesh"].includes(n))).toEqual(["SetMeshPremultiplied", "SetMeshUnder", "SetMesh"])
+    })
+
+    it("refuses a mesh that draws opaque, before making anything", () => {
+        const s = scene()
+        expect(() => s.mesh({ ...SQUARE, under: true })).toThrow("its color's alpha is 1")
+        expect(() => s.mesh({ ...SQUARE, under: 1 as any })).toThrow("under is 1, and is true or false")
+        expect(() => s.mesh({ ...SQUARE, under: true, color: "#ffffff80", cutout: 0.5 })).toThrow("a cutout draws it opaque")
+        expect(() => s.mesh({ ...SQUARE, under: true, color: "#ffffff80" }, { depthOnly: true })).toThrow("a depthOnly mesh draws no colour")
+        expect(() => s.mesh({ ...SQUARE, uvs: UVS, under: true, color: "#ffffff80", splat: { layers: [picture], weights: [1, 1, 1, 1] } })).toThrow("a splat is ground")
+        expect(of("CreateMesh")).toHaveLength(0)
+    })
+
+    it("needs a OneJS that has it, and says so before making anything", () => {
+        lacking("SetMeshUnder")
+        const s = scene()
+        expect(s.canDrawUnder).toBe(false)
+        expect(() => s.mesh({ ...SQUARE, under: true, blend: "premultiplied" })).toThrow("scene.mesh under needs a newer OneJS")
+        expect(of("CreateMesh")).toHaveLength(0)
+        s.mesh({ ...SQUARE, blend: "premultiplied" })
+        expect(of("CreateMesh"), "a mesh without it is made as ever").toHaveLength(1)
     })
 })
 
