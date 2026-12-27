@@ -48,7 +48,7 @@
   },
   "peerDependencies": {
     "onejs-react": ">=0.4.9",
-    "onejs-unity": ">=0.11.3",
+    "onejs-unity": ">=0.11.4",
     "react": "^19.0.0"
   },
   "devDependencies": {

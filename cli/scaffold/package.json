@@ -13,7 +13,7 @@
     "@types/react-reconciler": "~0.31.0",
     "ojplay": "^0.22.0",
     "onejs-react": "^0.4.9",
-    "onejs-unity": "^0.11.3",
+    "onejs-unity": "^0.11.4",
     "react": "^19.0.0",
     "typescript": "^5.7.0",
     "unity-types": "^6000.3.9"

@@ -19,7 +19,7 @@ import { makeTemp } from "./temp.mjs"
  */
 
 const ROOT = path.resolve(import.meta.dirname, "..")
-const OWN = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as { name: string, version: string }
+const OWN = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as { name: string, version: string, peerDependencies: Record<string, string> }
 const work = makeTemp("ojplay-global-e2e-")
 const prefix = path.join(work, "prefix")
 /**
@@ -35,6 +35,7 @@ const NPM = WINDOWS ? "npm.cmd" : "npm"
 const typed = (file: string) => WINDOWS ? `"${file}"` : file
 let server: Server
 let origin = ""
+let tarball = ""
 
 /** The environment of someone at a terminal: their own HOME, the global bin on PATH, nothing npm set. */
 function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -71,7 +72,7 @@ beforeAll(async () => {
     fs.writeFileSync(path.join(work, "gitconfig"), "")
     const packed = spawnSync(NPM, ["pack", "--silent", "--pack-destination", typed(work)], { cwd: ROOT, encoding: "utf8", env: env(), shell: WINDOWS })
     expect(packed.status, packed.stderr).toBe(0)
-    const tarball = path.join(work, packed.stdout.trim().split("\n").pop()!)
+    tarball = path.join(work, packed.stdout.trim().split("\n").pop()!)
     const installed = spawnSync(NPM, ["install", "-g", "--no-audit", "--no-fund", typed(tarball)], { cwd: work, encoding: "utf8", env: env(), shell: WINDOWS })
     expect(installed.status, installed.stderr).toBe(0)
 
@@ -137,6 +138,29 @@ describe(`npm install -g ${PACKAGE}`, () => {
         expect(built.code, built.out).toBe(0)
         expect(fs.readFileSync(path.join(folder, ".oj", "bundle.js"), "utf8")).toContain("the portal")
     }, 60_000)
+
+    // A cart that updates ojplay alone keeps the onejs-react and onejs-unity it has, as long as
+    // the peers here allow them. 0.22.0 allowed onejs-unity 0.11.3 and called what only 0.11.4 has.
+    it("type-checks in a cart that has the oldest onejs-react and onejs-unity it says it takes", async () => {
+        const made = await ojplay(["new", "oldest-peers"], work)
+        expect(made.code, made.out).toBe(0)
+        const cart = path.join(work, "oldest-peers")
+        const file = path.join(cart, "package.json")
+        const pkg = JSON.parse(fs.readFileSync(file, "utf8")) as { devDependencies: Record<string, string> }
+        const oldest = Object.entries(OWN.peerDependencies).filter(([name]) => name.startsWith("onejs-"))
+            .map(([name, range]) => [name, /^>=(\d+\.\d+\.\d+)$/.exec(range)?.[1] ?? `no lowest version in ${range}`] as const)
+        expect(oldest.map(([name]) => name).sort()).toEqual(["onejs-react", "onejs-unity"])
+        for (const [name, version] of oldest) pkg.devDependencies[name] = version
+        pkg.devDependencies[PACKAGE] = `file:${tarball.split(path.sep).join("/")}`
+        fs.writeFileSync(file, JSON.stringify(pkg, null, 4))
+        const installed = spawnSync(NPM, ["install", "--no-audit", "--no-fund"], { cwd: cart, encoding: "utf8", env: env(), shell: WINDOWS })
+        expect(installed.status, installed.stderr).toBe(0)
+        for (const [name, version] of oldest) {
+            expect(JSON.parse(fs.readFileSync(path.join(cart, "node_modules", name, "package.json"), "utf8")).version).toBe(version)
+        }
+        const checked = await ojplay(["typecheck"], cart)
+        expect(checked.code, checked.out).toBe(0)
+    }, 180_000)
 
     // git starts ojplay by the path written into the clone's config and hook, and
     // here that path has a space in it (temp-with-space.ts).
