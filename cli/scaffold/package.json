@@ -11,7 +11,7 @@
   "devDependencies": {
     "@types/react": "^19.0.0",
     "@types/react-reconciler": "~0.31.0",
-    "ojplay": "^0.22.0",
+    "ojplay": "^0.22.1",
     "onejs-react": "^0.4.9",
     "onejs-unity": "^0.11.4",
     "react": "^19.0.0",
