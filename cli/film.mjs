@@ -51,6 +51,8 @@ export class FilmedGame extends Game {
         this.frozen = true
         // From its first frame again, with everything it loads already here.
         await this.cut(() => this.reload())
+        // The screen still shows the cart from before until the new one's next frame is drawn.
+        await this.cut(() => this.step())
     }
 
     async step(count = 1) {
