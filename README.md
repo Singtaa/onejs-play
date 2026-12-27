@@ -1126,6 +1126,10 @@ hands on (onejs-react's README says what is kept), so a local build keeps
 component names (`keepNames`). It exits 1 if the cart logged a console error, `Property not
 found` included.
 
+The command ends through `leave` (`cli/closing.mjs`), which lets its words out
+first: `process.exit` cut what a program reading ojplay got at 8,192 bytes on a
+Mac.
+
 Closing a run, `ojplay run` or `ojplay test`, comes after its verdict and never
 changes it (`cli/closing.mjs`). When a step of the close (Chrome, its profile,
 the git calls that keep a recorded pipeline set) takes over 2 s, the run says

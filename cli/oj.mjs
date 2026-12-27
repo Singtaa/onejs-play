@@ -35,7 +35,7 @@ import { firstPush, newCart } from "./new.mjs"
 import { ensureRuntime, runtimeDir } from "./local.mjs"
 import { start, stop, watch, runScript, loadScript } from "./run.mjs"
 import { keepRecorded, sendSets } from "./pipelines.mjs"
-import { Closing } from "./closing.mjs"
+import { Closing, leave } from "./closing.mjs"
 import { bake } from "./bake.mjs"
 import { film } from "./film.mjs"
 import { describeRowProblems } from "./rows.mjs"
@@ -523,7 +523,7 @@ if (global && process.stderr.isTTY && !process.env.CI && process.env.OJPLAY_NO_U
     process.on("exit", notice.tell)
 }
 // What git runs is never handed off: the cart's own copy may predate it.
-if (!global || [...GIT_RUNS, ...OWN_RUNS].includes(process.argv[2]) || !await handOff(startRoot)) main().then((code) => process.exit(code), (error) => {
+if (!global || [...GIT_RUNS, ...OWN_RUNS].includes(process.argv[2]) || !await handOff(startRoot)) main().then((code) => leave(code), (error) => {
     console.error(error.lines ? error.lines.join("\n") : `[${BIN}] ${error.message}`)
-    process.exit(1)
+    return leave(1)
 })

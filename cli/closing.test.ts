@@ -3,7 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { chromesOnMachine, discard } from "./chrome.mjs"
-import { CLOSE_MS, Closing, HUNG, Hung, LEFT_MS, alive, closingHung, left, removeWithin } from "./closing.mjs"
+import { CLOSE_MS, Closing, HUNG, Hung, LEFT_MS, alive, closingHung, leave, left, removeWithin } from "./closing.mjs"
 import { makeTemp } from "./temp.mjs"
 import { cleanCommit } from "./pipelines.mjs"
 
@@ -32,6 +32,39 @@ async function running(child: ReturnType<typeof neverDies>) {
 const started: { kill: () => void }[] = []
 afterEach(() => {
     for (const child of started.splice(0)) child.kill()
+})
+
+describe("leaving with an exit code", () => {
+    const read = (args: string[]) => new Promise<{ code: number | null, out: string }>((resolve) => {
+        const child = spawn(process.execPath, args)
+        let out = ""
+        child.stdout.on("data", (d) => { out += d })
+        child.on("close", (code) => resolve({ code, out }))
+    })
+    const closing = JSON.stringify(new URL("./closing.mjs", import.meta.url).href)
+
+    it("lets a program that started it read every byte first", async () => {
+        const said = await read(["--input-type=module", "-e", `import { leave } from ${closing}; process.stdout.write("x".repeat(3_000_000) + "end"); leave(4)`])
+        expect([said.code, said.out.length, said.out.slice(-3)]).toEqual([4, 3_000_003, "end"])
+    })
+
+    it("shows the last line of --help to such a program", async () => {
+        expect((await read([path.join(import.meta.dirname, "oj.mjs"), "--help"])).out).toMatch(/\nojplay \d+\.\d+\.\d+\n$/)
+    })
+
+    it("does not wait past its limit for a reader that never reads, nor at all for one that went away", async () => {
+        const stream = (write: (text: string, done: () => void) => void) => {
+            const heard: (() => void)[] = []
+            return { on: (_: string, fn: () => void) => { heard.push(fn) }, write: (text: string, done: () => void) => write(text, done), fail: () => heard.forEach((fn) => fn()) }
+        }
+        const codes: number[] = []
+        const began = Date.now()
+        await leave(5, { streams: [stream(() => {})], ms: 50, exit: (code: number) => { codes.push(code) } })
+        expect(Date.now() - began).toBeGreaterThanOrEqual(45)
+        const away = stream(() => { away.fail() })
+        await leave(6, { streams: [away], exit: (code: number) => { codes.push(code) } })
+        expect(codes).toEqual([5, 6])
+    })
 })
 
 describe("closing a run", () => {

@@ -19,6 +19,24 @@ export const SLOW_MS = 2000
 /** How long one step of a close may take before it is given up on and said as hung. */
 export const CLOSE_MS = 20_000
 
+/**
+ * Ends the process with `code` once what it wrote has left it. A program that
+ * starts ojplay and reads it (an editor, an agent) is a socket to Node, and
+ * process.exit drops what a socket has not taken yet: on a Mac everything past
+ * 8,192 bytes, which 0.22.0's --help is. A reader that stopped reading holds
+ * it CLOSE_MS and no longer, and one that went away does not hold it.
+ */
+export async function leave(code, { streams = [process.stdout, process.stderr], ms = CLOSE_MS, exit = process.exit } = {}) {
+    const gone = streams.map((stream) => new Promise((resolve) => {
+        stream.on("error", resolve)
+        stream.write("", resolve)
+    }))
+    let timer
+    await Promise.race([Promise.all(gone), new Promise((resolve) => { timer = setTimeout(resolve, ms) })])
+    clearTimeout(timer)
+    exit(code)
+}
+
 /** How the line for a close that did not finish begins. */
 export const HUNG = "closing hung:"
 
