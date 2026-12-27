@@ -137,6 +137,42 @@ export interface MeshSplat {
      * shade repeat after repeat. 0.15 by default, 0 for none, up to 1. No extra reads.
      */
     variation?: number
+    /**
+     * Its paint from a picture, over the weights: see `scene.splatPicture`. A mesh
+     * can be given one later, and lose it, by `mesh.splatPicture`.
+     */
+    picture?: SplatPicture
+    /**
+     * Which byte of a dot in `picture.weights` paints each layer, 0 to 3, in the
+     * layers' order; null for a layer the picture does not paint, which keeps its
+     * share of `weights` while the others divide the rest. Each layer reads its own
+     * place by default: the first byte 0, the second 1.
+     */
+    channels?: readonly (number | null)[]
+    /**
+     * Metres from the camera between which the picture gives way to `weights`:
+     * `[90, 120]` shows it whole up to 90 m and not at all from 120 m, so a chunk
+     * past that needs none. Left out, it shows however far.
+     */
+    pictureFade?: readonly [from: number, to: number]
+}
+
+/** What `scene.splatPicture` is made from, and what `set` changes: both row by row from uv (0, 0), u running along a row. */
+export interface SplatPictureData {
+    /** Four bytes a dot: how much of each of up to four layers (`splat.channels`). They need not sum to 255; four zeros leave a dot to the mesh's own `weights`. */
+    weights: Uint8Array
+    /** Four bytes a dot, sRGB and one unused: the ground's colour, in place of the mesh's `colors` wherever the picture paints. */
+    colors?: Uint8Array
+}
+
+/** A picture splats are painted from, from `scene.splatPicture`. */
+export interface SplatPicture {
+    /** Dots along each side. */
+    readonly size: number
+    /** New dots, weights or colours or both: every mesh that shows it changes at once. What is left out stays. */
+    set(data: Partial<SplatPictureData>): void
+    /** Frees it. A mesh that still shows it is painted by its own weights again. */
+    destroy(): void
 }
 
 /**
@@ -461,6 +497,12 @@ export interface MeshModel extends Model {
     backLightFocus: number
     /** Where its faces fade as they turn edge on, `[0, 0]` for not at all. */
     edgeFade: [number, number]
+    /**
+     * The picture its splat is painted from, or null for none, when its own
+     * weights paint it. The first one set after the mesh was made fades in over
+     * 0.3 seconds; one set in another's place shows at once.
+     */
+    splatPicture: SplatPicture | null
     /** Frees it. One with a copy still in the world stays, and says so: destroy its actors first. */
     destroy(): void
 }
@@ -946,6 +988,21 @@ export interface Scene {
      */
     mesh(data: MeshModelOptions, options?: MeshDrawOptions): MeshModel
     /**
+     * A small square picture of a splat's weights, and of the ground's colour if
+     * given, laid across a mesh's uvs of 0 to 1. Weights a vertex can only change
+     * from one vertex to the next, so where a path crosses a grid 2 m wide its
+     * edge is drawn in teeth; a picture is as fine as its dots.
+     *
+     *     const picture = scene.splatPicture({ size: 129, weights, colors })
+     *     scene.mesh({ ...chunk, splat: { layers, weights: byVertex, picture, pictureFade: [90, 120] } })
+     *
+     * `size` is the dots along a side, 2 to 513, the outer ones on the mesh's
+     * edges: give two neighbours the same dots along the edge they share, and no
+     * seam shows. Several meshes can show one picture. It costs one texture read
+     * a pixel, and a second with colours. It goes with the scene.
+     */
+    splatPicture(data: SplatPictureData & { size: number }): SplatPicture
+    /**
      * Copies of a model that never move: a forest, rocks, grass. Far cheaper
      * than spawning each, and with nothing an actor has: no collider, no pick,
      * no animation. `copies` is a list of `{ x, z }` (y, yaw, pitch, roll, scale
@@ -1305,7 +1362,7 @@ interface MeshLook {
     texture: { texture: Texture, tiling: [number, number] } | null
     flipbook: { frames: readonly Texture[], seconds: number, tiling: [number, number] } | null
     /** `triplanar` is each layer's metres a repeat, 0 for one read at the uvs. */
-    splat: { layers: readonly Texture[], triplanar: readonly number[], tiling: [number, number], heightBlend: number, far: { fadeDistance: number, variation: number } | null } | null
+    splat: { layers: readonly Texture[], triplanar: readonly number[], tiling: [number, number], heightBlend: number, far: { fadeDistance: number, variation: number } | null, channels: [number, number, number, number], pictureFade: [number, number] } | null
     /** Its pictures, tiling and blend in words, for its light's fingerprint; "" with neither. */
     fingerprint: string
 }
@@ -1375,6 +1432,20 @@ function meshLook(o: MeshModelOptions, draw: MeshDrawOptions, b: any): MeshLook 
     }
     const variation = s.variation ?? FAR_DEFAULTS.variation
     if (typeof variation !== "number" || !(variation >= 0 && variation <= 1)) throw new Error(`[oj] scene.mesh splat: variation is ${variation}, and runs from 0 (an even shade) to 1`)
+    if (s.channels !== undefined && (!Array.isArray(s.channels) || s.channels.length !== layers.length)) {
+        throw new Error(`[oj] scene.mesh splat: channels are one a layer, ${layers.length} here, each 0 to 3 or null`)
+    }
+    const channels = [-1, -1, -1, -1] as [number, number, number, number]
+    for (let i = 0; i < layers.length; i++) {
+        const c = s.channels === undefined ? i : s.channels[i]
+        if (c !== null && c !== 0 && c !== 1 && c !== 2 && c !== 3) throw new Error(`[oj] scene.mesh splat: layer ${i}'s channel is ${c}, a dot's byte from 0 to 3, or null for a layer the picture does not paint`)
+        channels[i] = c ?? -1
+    }
+    if (channels.every((c) => c === -1)) throw new Error("[oj] scene.mesh splat: every channel is null, so a picture would paint nothing")
+    const pictureFade = s.pictureFade ?? [0, 0]
+    if (s.pictureFade !== undefined && (!Array.isArray(pictureFade) || !(pictureFade[0] >= 0 && pictureFade[1] > pictureFade[0]) || !Number.isFinite(pictureFade[1]))) {
+        throw new Error(`[oj] scene.mesh splat: pictureFade is ${JSON.stringify(s.pictureFade)}, and is [from, to] in metres from the camera, the nearer first`)
+    }
     // A OneJS from before them draws the ground as it always has, unless the cart asked for them by name.
     const canFar = bridgeHas(b, "SetMeshSplatFar", () => b.SetMeshSplatFar(NO_MODEL, 0, 0))
     if (!canFar && (s.fadeDistance !== undefined || s.variation !== undefined)) {
@@ -1383,9 +1454,31 @@ function meshLook(o: MeshModelOptions, draw: MeshDrawOptions, b: any): MeshLook 
     return {
         texture: null,
         flipbook: null,
-        splat: { layers, triplanar, tiling, heightBlend, far: canFar ? { fadeDistance, variation } : null },
+        splat: { layers, triplanar, tiling, heightBlend, far: canFar ? { fadeDistance, variation } : null, channels, pictureFade: [pictureFade[0], pictureFade[1]] },
         fingerprint: `splat ${layers.map(identityOf).join(" ")} ${tiling.join(" ")} ${heightBlend}` + (triplanar.some((m) => m > 0) ? ` triplanar ${triplanar.join(" ")}` : ""),
     }
+}
+
+/** Seconds the first picture set on a mesh already made takes to show. */
+const PICTURE_ARRIVES = 0.3
+
+/** Each splat picture's id in the bridge, and the scene it was made for. Destroyed, it has none. */
+const splatPictures = new WeakMap<SplatPicture, { id: number, generation: number }>()
+
+/** `p`'s id, or an error saying why it cannot be shown. */
+function splatPictureId(p: unknown, what: string): number {
+    const known = p !== null && typeof p === "object" ? splatPictures.get(p as SplatPicture) : undefined
+    if (known === undefined) throw new Error(`[oj] ${what} is ${p === null || typeof p !== "object" ? String(p) : "no picture there is"}: give one made by scene.splatPicture and not destroyed`)
+    if (known.generation !== generation) throw new Error(`[oj] ${what} was made for a scene that is gone. Make it again with scene.splatPicture once the scene is live.`)
+    return known.id
+}
+
+/** A picture's dots checked before the bridge copies them: `null` for what was left out. */
+function dots(given: Uint8Array | undefined, name: string, size: number, what: string): Uint8Array | null {
+    if (given === undefined) return null
+    if (!(given instanceof Uint8Array)) throw new Error(`[oj] ${what}: ${name} are a Uint8Array, four bytes a dot`)
+    if (given.length !== size * size * 4) throw new Error(`[oj] ${what}: ${name} has ${given.length} bytes, and ${size} by ${size} dots take ${size * size * 4}, four each`)
+    return given
 }
 
 /** What a splat's `fadeDistance` and `variation` are when a cart leaves them out. */
@@ -2553,6 +2646,17 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
             first = null
             latest = { positions, indices: indices ?? latest!.indices, colors: vertexColors ?? latest?.colors ?? null, weights: splatWeights ?? latest?.weights ?? null }
         }
+        // A picture onto the splat, or off it, kept only once the bridge took it.
+        let shown: SplatPicture | null = null
+        const showPicture = (p: SplatPicture | null, seconds: number, what: string) => {
+            const splat = look.splat!
+            const pictureId = p === null ? 0 : splatPictureId(p, what)
+            if (pictureId === 0 && shown === null) return
+            const problem = String(b.SetMeshSplatPicture(id, pictureId, ...splat.channels, ...splat.pictureFade, seconds))
+            if (problem !== "") throw new Error(`[oj] ${what}: ${problem}`)
+            shown = p
+        }
+        if (o.splat?.picture !== undefined) splatPictureId(o.splat.picture, "scene.mesh splat picture")
         const id: number = b.CreateMesh(normals, colors, uvs, ...color)
         try {
             if (draw.depthOnly === true && !b.SetDepthOnly(id)) {
@@ -2573,6 +2677,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
                     const faded = String(b.SetMeshSplatFar(id, far.fadeDistance, far.variation))
                     if (faded !== "") throw new Error(`[oj] scene.mesh splat: ${faded}`)
                 }
+                if (o.splat!.picture !== undefined) showPicture(o.splat!.picture, 0, "scene.mesh splat picture")
             }
             if (look.texture !== null) {
                 const problem = String(b.SetMeshTexture(id, look.texture.texture, ...look.texture.tiling))
@@ -2680,6 +2785,14 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
                 if (problem !== "") throw new Error(`[oj] mesh.edgeFade: ${problem}`)
                 edgeFade = [v[0], v[1]]
             },
+            get splatPicture() { return shown !== null && splatPictures.has(shown) ? shown : null },
+            set splatPicture(p: SplatPicture | null) {
+                live()
+                if (look.splat === null) throw new Error("[oj] mesh.splatPicture paints a splat, and this mesh was made without one")
+                // One destroyed was taken off as it went.
+                if (shown !== null && !splatPictures.has(shown)) shown = null
+                showPicture(p, PICTURE_ARRIVES, "mesh.splatPicture")
+            },
             set(d: MeshUpdate) {
                 live()
                 if (made.collider) throw new Error("[oj] this mesh is a physics collider, which keeps the shape it was made with. Draw what moves with a second scene.mesh, and leave the collider as it is.")
@@ -2722,6 +2835,45 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         // A flipbook plays by it too.
         if (sways || (normalMap !== null && (normalMap[4] !== 0 || normalMap[5] !== 0)) || look.flipbook !== null) swaying = true
         return model
+    }
+
+    const splatPicture = (o: SplatPictureData & { size: number }): SplatPicture => {
+        const what = "scene.splatPicture"
+        if (o === null || typeof o !== "object") throw new Error(`[oj] ${what} is made from { size, weights, colors }`)
+        const { size } = o
+        if (!Number.isInteger(size) || size < 2 || size > 513) throw new Error(`[oj] ${what}: size is ${size}, the dots along a side, a whole number from 2 to 513`)
+        if (o.weights === undefined) throw new Error(`[oj] ${what}: weights are required, four bytes a dot`)
+        const weights = dots(o.weights, "weights", size, what), colors = dots(o.colors, "colors", size, what)
+        if (!bridgeHas(b, "DestroySplatPicture", () => b.DestroySplatPicture(0))) {
+            throw new Error(`[oj] ${what} needs a newer OneJS: this host's ModelBridge paints a splat by its vertices alone (it came with runtime 1.18).`)
+        }
+        const id = Number(b.CreateSplatPicture(size))
+        const send = (w: Uint8Array | null, c: Uint8Array | null, by: string) => {
+            const problem = String(b.SetSplatPicture(id, w, c))
+            if (problem !== "") throw new Error(`[oj] ${by}: ${problem}`)
+        }
+        try {
+            send(weights, colors, what)
+        } catch (e) {
+            b.DestroySplatPicture(id)
+            throw e
+        }
+        const made: SplatPicture = Object.freeze({
+            size,
+            set(d: Partial<SplatPictureData>) {
+                splatPictureId(made, "picture.set: this picture")
+                const w = dots(d.weights, "weights", size, "picture.set"), c = dots(d.colors, "colors", size, "picture.set")
+                if (w !== null || c !== null) send(w, c, "picture.set")
+            },
+            destroy() {
+                const known = splatPictures.get(made)
+                if (known === undefined) return
+                splatPictures.delete(made)
+                if (known.generation === generation) b.DestroySplatPicture(id)
+            },
+        })
+        splatPictures.set(made, { id, generation })
+        return made
     }
 
     const scatter = (model: Model, copies: readonly ScatterCopy[] | Float32Array, options: ScatterOptions = {}): Scatter => {
@@ -2950,6 +3102,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
     const scene: Scene = {
         spawn,
         mesh,
+        splatPicture,
         scatter,
         texture,
         depth,

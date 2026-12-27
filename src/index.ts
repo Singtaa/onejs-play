@@ -111,7 +111,7 @@ export type { GpuParticles, GpuParticlesOptions } from "./gpu-particles"
 export type {
     Model, Actor, ActorLight, Scene, SceneOptions, SpawnOptions, PointLight, PointLightOptions, Vec3,
     Rotation, DissolveOptions, CameraOptions, SunOptions, AmbientOptions, AmbientOcclusion, FogOptions, SkyOptions, Reflections,
-    MeshData, MeshModelOptions, MeshDrawOptions, MeshUpdate, MeshModel, MeshNormalMap, MeshFrames, Waterline, MeshSplat, MeshSplatLayer, Tiling, Numbers, Scatter, ScatterCopy, SceneTexture, SceneDepth,
+    MeshData, MeshModelOptions, MeshDrawOptions, MeshUpdate, MeshModel, MeshNormalMap, MeshFrames, Waterline, MeshSplat, MeshSplatLayer, SplatPicture, SplatPictureData, Tiling, Numbers, Scatter, ScatterCopy, SceneTexture, SceneDepth,
     Bake, BakeOptions, BakeResult,
 } from "./models"
 
