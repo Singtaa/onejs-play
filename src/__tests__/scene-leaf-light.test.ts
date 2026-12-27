@@ -1,7 +1,7 @@
 /**
  * A mesh's leaf light as the calls it makes on OneJS's ModelBridge (drawn in OneJS's
  * LeafLightEditModeTests): `scene.mesh({ wrap, backLight, backLightColor, backLightFocus,
- * edgeFade })`, and each settable after it is made.
+ * edgeFade, nearFade })`, and each settable after it is made.
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import { createScene } from "../models"
@@ -25,7 +25,7 @@ function recorder(): any {
                 calls.push([name, ...args])
                 if (name === "CreateMesh" || name === "Spawn") return ++next
                 if (name === "SetMesh" || name === "SetMeshSplat" || name === "SetMeshCutout" || name === "SetMeshTwoSided") return ""
-                if (name === "SetMeshLeafLight" || name === "SetMeshEdgeFade") return answer
+                if (name === "SetMeshLeafLight" || name === "SetMeshEdgeFade" || name === "SetMeshNearFade") return answer
                 if (name === "Height") return 1
                 return undefined
             }
@@ -197,5 +197,52 @@ describe("a mesh's edgeFade", () => {
         answer = "there is no mesh model 41"
         expect(() => { m.edgeFade = [0.1, 0.3] }).toThrow("[oj] mesh.edgeFade: there is no mesh model 41")
         expect(m.edgeFade).toEqual([0, 0])
+    })
+})
+
+describe("a mesh's nearFade", () => {
+    // What scene.canNearFade asks with: no mesh has this number.
+    const sent = () => of("SetMeshNearFade").filter((c) => c[1] !== -1)
+
+    it("asks for nothing unless given, is set before the vertices, and comes off", () => {
+        const s = scene()
+        expect(s.canNearFade).toBe(true)
+        const plain = s.mesh(SQUARE)
+        expect(sent()).toHaveLength(0)
+        expect(plain.nearFade).toEqual([0, 0])
+        const crown = s.mesh({ ...SQUARE, twoSided: true, cutout: 0.5, nearFade: [0.8, 2.5] })
+        expect(sent()).toEqual([["SetMeshNearFade", crown.id, 0.8, 2.5]])
+        expect(order("CreateMesh", "SetMeshNearFade", "SetMesh").slice(-3)).toEqual(["CreateMesh", "SetMeshNearFade", "SetMesh"])
+        crown.nearFade = [0, 0]
+        expect(sent().at(-1)).toEqual(["SetMeshNearFade", crown.id, 0, 0])
+        expect(crown.nearFade).toEqual([0, 0])
+    })
+
+    it("is refused out of order, with a splat, or on an engine without it, before anything is made", () => {
+        const s = scene()
+        for (const bad of [[2.5, 0.8], [1, 1], [-1, 2], [1], [0, Infinity], [NaN, 1]] as any[]) {
+            expect(() => s.mesh({ ...SQUARE, nearFade: bad })).toThrow("in metres with 0 <= start < end")
+        }
+        const splat = { layers: [picture], weights: [1, 1, 1, 1] }
+        expect(() => s.mesh({ ...SQUARE, uvs: [0, 0, 0, 1, 1, 1, 1, 0], splat, nearFade: [1, 2] })).toThrow("takes no nearFade")
+        expect(of("CreateMesh")).toHaveLength(0)
+    })
+
+    it("says so on an engine without it, and still makes a mesh that does not ask", () => {
+        missing = new Set(["SetMeshNearFade"])
+        const s = scene()
+        expect(s.canNearFade).toBe(false)
+        expect(() => s.mesh({ ...SQUARE, nearFade: [1, 2] })).toThrow("nearFade needs a newer OneJS")
+        expect(of("CreateMesh")).toHaveLength(0)
+        const m = s.mesh({ ...SQUARE, nearFade: [0, 0] })
+        expect(() => { m.nearFade = [1, 2] }).toThrow("nearFade needs a newer OneJS")
+    })
+
+    it("keeps the old value when the bridge refuses", () => {
+        const s = scene()
+        const m = s.mesh(SQUARE)
+        answer = "there is no mesh model 41"
+        expect(() => { m.nearFade = [1, 2] }).toThrow("[oj] mesh.nearFade: there is no mesh model 41")
+        expect(m.nearFade).toEqual([0, 0])
     })
 })

@@ -570,7 +570,9 @@ Three things that are not obvious from the code:
   `SetMeshLeafLight(id, wrap, backLight, focus, r, g, b)` among the looks,
   the colour as sRGB, sent only when wrap or backLight is above 0, and
   again on any of their setters; `edgeFade` is `SetMeshEdgeFade(id, start,
-  end)`, sent only when given above `[0, 0]`. A splat is refused before
+  end)`, sent only when given above `[0, 0]`, and `nearFade` is
+  `SetMeshNearFade(id, start, end)` the same way, asked for once by
+  `scene.canNearFade`. A splat is refused before
   anything is made, and so is a host without the call.
 - **A splat can be painted from a picture.** `scene.splatPicture` is
   `CreateSplatPicture(size)` and `SetSplatPicture(id, weights, colors)`, an

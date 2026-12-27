@@ -315,6 +315,16 @@ export interface MeshModelOptions extends MeshData {
      */
     edgeFade?: [number, number]
     /**
+     * `[start, end]` in metres: dithers away what stands right before the
+     * camera, gone nearer than `start` and whole from `end`, by each pixel's
+     * own distance. A follow camera inside a tree's crown then looks out past
+     * the leaves at its lens, and the rest of the tree stays: about
+     * `[0.8, 2.5]`. The shadow stays whole. Not with a splat. URP only. Ask
+     * `scene.canNearFade` first: an older engine refuses it. Settable after,
+     * as `mesh.nearFade`, and `[0, 0]` takes it off.
+     */
+    nearFade?: [number, number]
+    /**
      * Metres over which a see-through mesh fades out where the world behind it
      * comes near: a lake's shore fades per pixel instead of ending on the
      * triangle where the water meets the beach, and mist thins where it lies
@@ -497,6 +507,8 @@ export interface MeshModel extends Model {
     backLightFocus: number
     /** Where its faces fade as they turn edge on, `[0, 0]` for not at all. */
     edgeFade: [number, number]
+    /** The metres from the camera it is gone below and whole from, `[0, 0]` for no fade. */
+    nearFade: [number, number]
     /**
      * The picture its splat is painted from, or null for none, when its own
      * weights paint it. The first one set after the mesh was made fades in over
@@ -1058,6 +1070,8 @@ export interface Scene {
      * `GpuParticlesOptions` for the source's bindings, and `GpuParticles` for stepping.
      */
     gpuParticles(options: GpuParticlesOptions): GpuParticles
+    /** Whether this engine has a mesh's `nearFade`. */
+    readonly canNearFade: boolean
     /** Whether this engine has `turnJoints` and `readJoints`. */
     readonly canTurnJoints: boolean
     /**
@@ -2284,6 +2298,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         }
     }
     const stopFrameEnd = runtime?.onFrameEnd(sendMoves)
+    const canNearFade = () => bridgeHas(b, "SetMeshNearFade", () => b.SetMeshNearFade(NO_MODEL, 0, 0))
     const canTurnJoints = () => bridgeHas(b, "TurnJoints", () => b.TurnJoints(NO_FLOATS))
 
     // Animation updates itself in play mode; the edit-mode preview has to step it.
@@ -2563,6 +2578,13 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
             const method = what === "edgeFade" ? "SetMeshEdgeFade" : "SetMeshLeafLight"
             if (typeof b[method] !== "function") throw new Error(`[oj] scene.mesh ${what} needs a newer OneJS: this host's ModelBridge cannot draw it (it came with runtime 1.8).`)
         }
+        let nearFade: [number, number] = [0, 0]
+        if (o.nearFade !== undefined) {
+            nearRange(o.nearFade, "scene.mesh: nearFade")
+            if (o.splat !== undefined) throw new Error("[oj] scene.mesh: a splat is ground, and takes no nearFade")
+            nearFade = [o.nearFade[0], o.nearFade[1]]
+            if (nearFade[1] > 0 && !canNearFade()) throw new Error(NO_NEAR_FADE)
+        }
         if (o.unlit !== undefined && typeof o.unlit !== "boolean") throw new Error(`[oj] scene.mesh: unlit is ${o.unlit}, and is true or false`)
         if (o.blend !== undefined && !BLENDS.includes(o.blend)) throw new Error(`[oj] scene.mesh: blend is ${JSON.stringify(o.blend)}, and is ${BLENDS.map((x) => `"${x}"`).join(", ")}`)
         const unlit = o.unlit === true, additive = o.blend === "add"
@@ -2734,6 +2756,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
                 [fade !== null, () => b.SetMeshDepthFade(id, ...fade!), o.soften !== undefined ? "soften" : "deepColor"],
                 [leafGiven, () => b.SetMeshLeafLight(id, ...leafArgs(leaf, "scene.mesh backLightColor")), o.wrap !== undefined ? "wrap" : "backLight"],
                 [edgeGiven, () => b.SetMeshEdgeFade(id, ...edgeFade), "edgeFade"],
+                [nearFade[1] > 0, () => b.SetMeshNearFade(id, ...nearFade), "nearFade"],
                 [normalMap !== null, () => b.SetMeshNormalMap(id, ...normalMap!), "normalMap"],
                 [meshShine !== null, () => b.SetMeshShine(id, ...meshShine!), "shine"],
             ]
@@ -2807,6 +2830,16 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
             set backLightColor(c: ColorInput) { leafLight("color", "backLightColor", c) },
             get backLightFocus() { return leaf.focus },
             set backLightFocus(v: number) { leafLight("focus", "backLightFocus", v) },
+            get nearFade() { return [nearFade[0], nearFade[1]] as [number, number] },
+            set nearFade(v: [number, number]) {
+                live()
+                nearRange(v, "mesh.nearFade")
+                if (look.splat !== null) throw new Error("[oj] mesh.nearFade: a splat is ground, and takes no nearFade")
+                if (!canNearFade()) throw new Error(NO_NEAR_FADE)
+                const problem = String(b.SetMeshNearFade(id, v[0], v[1]))
+                if (problem !== "") throw new Error(`[oj] mesh.nearFade: ${problem}`)
+                nearFade = [v[0], v[1]]
+            },
             get edgeFade() { return [edgeFade[0], edgeFade[1]] as [number, number] },
             set edgeFade(v: [number, number]) {
                 live()
@@ -3139,6 +3172,7 @@ export function createScene(options: SceneOptions = {}): { scene: Scene, dispose
         texture,
         depth,
         gpuParticles: (o: GpuParticlesOptions) => makeGpuParticles(b, o, () => !disposed),
+        get canNearFade() { return canNearFade() },
         get canTurnJoints() { return canTurnJoints() },
         turnJoints(turns) {
             if (!(turns instanceof Float32Array) || turns.length % 6 !== 0) throw new Error("[oj] scene.turnJoints takes a Float32Array of six numbers a turn: actor.id, the joint's place in model.joints, and a quaternion x, y, z, w")
@@ -3287,6 +3321,13 @@ function edgeRange(v: unknown, what: string) {
         && ((v[0] === 0 && v[1] === 0) || (v[0] >= 0 && v[1] > v[0] && v[1] <= 1))
     if (!ok) throw new Error(`[oj] ${what} is ${JSON.stringify(v)}, and is [start, end] with 0 <= start < end <= 1, or [0, 0] for none`)
 }
+
+function nearRange(v: unknown, what: string) {
+    const ok = Array.isArray(v) && v.length === 2 && v.every((x) => Number.isFinite(x))
+        && ((v[0] === 0 && v[1] === 0) || (v[0] >= 0 && v[1] > v[0]))
+    if (!ok) throw new Error(`[oj] ${what} is ${JSON.stringify(v)}, and is [start, end] in metres with 0 <= start < end, or [0, 0] for none`)
+}
+const NO_NEAR_FADE = "[oj] a mesh's nearFade needs a newer OneJS: this host's ModelBridge cannot draw it. Ask scene.canNearFade first."
 
 // Sway in layers, as against one number a vertex.
 function isSwayLayers(sway: unknown): sway is SwayLayers {
