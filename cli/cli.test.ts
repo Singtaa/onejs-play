@@ -222,6 +222,7 @@ describe("the site from a terminal", () => {
             const root = scratch({})
             expect(spawnSync("git", ["init", "-q", root]).status).toBe(0)
             expect(spawnSync("git", ["-C", root, "remote", "add", "origin", remote]).status).toBe(0)
+            expect(fs.existsSync(path.join(root, ".git/made-by-test")), "the cleaner's mark, from temp-with-space.ts").toBe(true)
             return root
         }
 
