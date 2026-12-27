@@ -463,8 +463,13 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
         shown = next
         spare = old
         starting = null
-        // The old picture and sound are gone by then. Its keys went over with the focus.
-        setTimeout(() => { old.frames = null; old.say("end") }, 150)
+        // The old picture and sound are gone by then. Its keys went over with the focus, but for a frame or two
+        // the browser still gives a click to the cart that was on top, and the keys with it.
+        setTimeout(() => {
+            if (old !== shown && document.activeElement === old.element && document.hasFocus()) shown.element.focus()
+            old.frames = null
+            old.say("end")
+        }, 150)
         return Math.round(performance.now() - from)
     }
 

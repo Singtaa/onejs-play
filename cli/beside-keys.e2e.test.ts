@@ -114,9 +114,18 @@ describe("the keys, in a browser", () => {
         await give()
         expect(await keysOnce(0, holder, second)).toBe(0)
 
-        await type()
-        await run(holder, "beside.swap('four').then(() => 1)")
-        await click(300, 200)
-        expect(await keysOnce(1, holder, second)).toBe(1)
+        await browser.eval("addEventListener('mousedown', () => { outside = true })")
+        // A click in the very frame the new code is shown in: the browser may still give it to the cart that leaves.
+        for (let on = 1, i = 0; i < 6; i++, on = 1 - on) {
+            await type()
+            expect(await keys(holder, second)).toBe("none")
+            await browser.eval("globalThis.outside = false")
+            await run(holder, "beside.swap('more').then(() => 1)")
+            await click(300, 200)
+            await wait(300)
+            // Or to the page around both, about once in forty (Windows, December 2026), where nothing of ours hears it.
+            if (await browser.eval("outside")) await click(300, 200)
+            expect(await keysOnce(on, holder, second)).toBe(on)
+        }
     }, 60_000)
 })

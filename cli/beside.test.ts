@@ -324,6 +324,19 @@ describe("the keys", () => {
         expect(active).toBe(frames[0]!.element)
     })
 
+    it("go on to the cart that shows when a click still went to the one that leaves", async () => {
+        await typingBeside(true)
+        pageHasKeys = true
+        await vi.advanceTimersByTimeAsync(150)
+        expect(active).toBe(frames[1]!.element)
+    })
+
+    it("stay in the editor when the old cart is put away and nobody clicked", async () => {
+        await typingBeside(true)
+        await vi.advanceTimersByTimeAsync(150)
+        expect(active).toBe(frames[0]!.element)
+    })
+
     it("are the new cart's in a page of its own, though the save was made in another window", async () => {
         await typingBeside(false)
         expect(shownSays(frames[1]!)).toBe(true)
