@@ -981,6 +981,13 @@ through React's pointer events, for the reason in the input section above, and
 gets touch for free. `big-fish` is the one to read before writing anything
 multiplayer.
 
+**A cart claims keys from the browser with `claimKeys(["F1", "F3"])`.** The
+adapter holds back a browser's action only for the keys that scroll a page
+under the game; a claimed key's is held back too, at its keydown, or at its
+keypress when it types, so a text field still gets it. A chord with Ctrl, Alt
+or Meta stays the browser's. The list replaces the last one and goes with the
+cart.
+
 **Input events queue to the frame boundary.** A browser delivers a keydown
 whenever it likes, including between frames. Applying it on arrival stamps it
 with the frame that is already ending, so game logic reads it as last frame's

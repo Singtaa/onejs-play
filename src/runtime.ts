@@ -27,6 +27,7 @@
 import type * as api from "./index"
 import { stageOf, type Stage } from "./stage"
 import { createContainerInput, type ContainerInput } from "./input"
+import { claimKeys } from "./claim-keys"
 import { setPressCheck } from "./share"
 import { createPressProbe } from "./over-ui"
 import { setAssetBase } from "./asset"
@@ -423,6 +424,7 @@ export function createRuntime(options: RuntimeOptions): ContainerRuntime {
             setAssetBase(null)
             setPlayContext(null)
             setCartIdentity(null)
+            claimKeys([])
             if (current === oj) {
                 current = null
                 setFrameClock(null)

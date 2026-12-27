@@ -48,6 +48,7 @@
  */
 
 import type { InputSink, PointerLockHost } from "./input"
+import { claimedAt } from "./claim-keys"
 import { setPageHidden } from "./play"
 import { keepPressOrder } from "./press-order"
 import { setShareBrowser, type ShareData } from "./share"
@@ -62,7 +63,8 @@ import { setShareBrowser, type ShareData } from "./share"
  * focus inside the frame and break the page for anyone navigating without a
  * mouse. Backspace stays live too, because suppressing it is a fix for a
  * back-navigation behaviour browsers dropped years ago, and a game with a text
- * field needs it far more than it needs the guard.
+ * field needs it far more than it needs the guard. A cart that wants either,
+ * or any other key, claims it (claim-keys.ts).
  */
 const PREVENT_DEFAULT_CODES: ReadonlySet<string> = new Set([
     "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
@@ -165,13 +167,13 @@ export function createDomInputAdapter(sink: InputSink, options: DomInputOptions 
      * frames were short enough to split its 70 ms click.
      */
     const onKeyDown = (event: any) => {
-        if (preventDefault && PREVENT_DEFAULT_CODES.has(event.code)) event.preventDefault()
+        if (preventDefault && (PREVENT_DEFAULT_CODES.has(event.code) || claimedAt(event) === "keydown")) event.preventDefault()
         sink.keyDown(event.code)
         if (event.key !== "Escape") sink.activate()
     }
     const onKeyUp = (event: any) => { sink.keyUp(event.code) }
     const onKeyPress = (event: any) => {
-        if (preventDefault && PREVENT_DEFAULT_PRESS_CODES.has(event.code)) event.preventDefault()
+        if (preventDefault && (PREVENT_DEFAULT_PRESS_CODES.has(event.code) || claimedAt(event) === "keypress")) event.preventDefault()
     }
     // A touch drives both paths. UI Toolkit needs the pointer so a tap can press
     // a button, and a game needs the touch so it can tell two fingers apart.
