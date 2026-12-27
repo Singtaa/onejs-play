@@ -355,11 +355,11 @@ describe("record, as a cart imports it", () => {
     })
 
     it("says whether a recorder listens, as the receiver comes and goes", () => {
-        expect(record.on()).toBe(false)
+        expect(record.listening()).toBe(false)
         g.__ojRecord = () => {}
-        expect(record.on()).toBe(true)
+        expect(record.listening()).toBe(true)
         delete g.__ojRecord
-        expect(record.on()).toBe(false)
+        expect(record.listening()).toBe(false)
     })
 
     it("answers the sandbox's pick through a hidden global", () => {

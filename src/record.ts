@@ -32,7 +32,7 @@
  * the ring (along a line), each thing's share the part of the samples it was
  * on top at.
  *
- * `record.on()` says whether a recorder listens now, for a cart that would
+ * `record.listening()` says whether a recorder listens now, for a cart that would
  * gather something only to record it: check it, and skip the work when off.
  *
  * `record.context(fn, { on, every })` says where things stand, for a recorder
@@ -531,7 +531,7 @@ record.pick = (fn: RecordPick): (() => void) => recorder.pick(fn)
 record.pickPath = (fn: RecordPathPick): (() => void) => recorder.pickPath(fn)
 
 /** True while a recorder listens: a cart can skip gathering what it would only record. */
-record.on = (): boolean => defaultHost.sink() !== null
+record.listening = (): boolean => defaultHost.sink() !== null
 
 /**
  * Says where things stand at the moments a recorder asks about: `fn` gets the
