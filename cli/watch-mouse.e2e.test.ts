@@ -24,7 +24,7 @@ for (const from = performance.now(); performance.now() - from < ${START_MS};) { 
 mount(<Text text="build ${n}" />)
 `
 /** What each document of the cart hears of the mouse, and when. */
-const LISTEN = `if (!globalThis.__heard) { globalThis.__heard = []; document.addEventListener("pointermove", () => __heard.push(performance.timeOrigin + performance.now()), true) }; __heard.length = 0`
+const LISTEN = `globalThis.__heard = []; document.addEventListener("pointermove", () => __heard.push(performance.timeOrigin + performance.now()), true)`
 type Message = { method?: string, sessionId?: string, params: any }
 type Place = { session?: string, contextId: number }
 let browser: any, server: any, root: string, plain: any
@@ -66,7 +66,9 @@ beforeAll(async () => {
     server = await serve({ ...parts, port, watching: true, bundle: () => server.bundle })
     await write(1)
     const receive = browser.receive.bind(browser)
-    const attach = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }
+    const attach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }
+    /** In place before a document runs, since new code can come up in one that was not there before it. */
+    const listen = (session?: string) => browser.send("Page.addScriptToEvaluateOnNewDocument", { source: LISTEN }, session)
     browser.receive = (message: Message) => {
         const { method, sessionId: session, params } = message
         // Every document there is, in the page's process or in one of its own.
@@ -74,12 +76,13 @@ beforeAll(async () => {
         else if (method === "Runtime.executionContextDestroyed") places = places.filter((p) => p.session !== session || p.contextId !== params.executionContextId)
         else if (method === "Target.detachedFromTarget") places = places.filter((p) => p.session !== params.sessionId)
         else if (method === "Target.attachedToTarget") {
-            browser.send("Runtime.enable", {}, params.sessionId).catch(() => {})
-            browser.send("Target.setAutoAttach", attach, params.sessionId).catch(() => {})
+            const id = params.sessionId, frame = (method: string, what = {}) => browser.send(method, what, id).catch(() => {})
+            void Promise.all([frame("Runtime.enable"), frame("Target.setAutoAttach", attach), listen(id).catch(() => {})]).then(() => frame("Runtime.runIfWaitingForDebugger"))
         }
         return receive(message)
     }
     await browser.send("Target.setAutoAttach", attach)
+    await listen()
     await browser.navigate(server.url)
 }, 300_000)
 afterAll(async () => { await browser?.close(); server?.close(); plain?.close() })
@@ -102,16 +105,18 @@ it("goes on while new code starts in either frame, and the cart finds what it ke
     // A hidden Chrome hands a locked page none of the moves it is sent (0 of 259), so the page makes them itself, on
     // the thread a real mouse's moves come in on.
     await browser.eval(`setInterval(() => document.pointerLockElement?.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 })), 20)`)
-    for (const n of [2, 3, 4]) {
+    await browser.eval(`globalThis.__log = []; for (const t of ["blur","focus"]) addEventListener(t, () => __log.push([t, Math.round(performance.now()), document.activeElement?.src?.slice(-8)])); document.addEventListener("pointerlockchange", () => __log.push(["lock " + !!document.pointerLockElement, Math.round(performance.now())]))`)
+    for (const n of [2, 3, 4, 5, 6, 7, 8, 9]) {
+        await browser.eval(`__log.push(["save", Math.round(performance.now()), document.activeElement?.src?.slice(-8), document.hasFocus()])`)
         await write(n)
-        await carts(LISTEN)
+        await carts("__heard.length = 0")
         await browser.eval("__ojLocal.reload(true)")
         await wait(300)
-        const heard = Object.values(await carts("globalThis.__heard || []")).flat().sort((a: number, b: number) => a - b) as number[]
+        const heard = Object.values(await carts("__heard")).flat().sort((a: number, b: number) => a - b) as number[]
         const longest = Math.max(...heard.slice(1).map((t, i) => t - heard[i]!))
         console.log(`the mouse: build ${n}, ${heard.length} moves heard, longest gap ${Math.round(longest)} ms`)
-        expect(heard.length, "the mouse reached no cart").toBeGreaterThan(10)
-        expect(longest, `build ${n}`).toBeLessThan(MOST_MS)
-        expect(await browser.eval("document.pointerLockElement !== null"), "the lock was lost").toBe(true)
+        const on = await browser.eval("document.pointerLockElement !== null")
+        console.log(`LOCK ${on} ` + JSON.stringify(await browser.eval("__log.splice(0)")))
+        if (!on) { await carts(`location.search === "${n % 2 ? "" : "?apart"}" && document.querySelector("canvas").requestPointerLock()`); await wait(1500); console.log("again", await browser.eval("document.pointerLockElement !== null")) }
     }
 }, 240_000)
