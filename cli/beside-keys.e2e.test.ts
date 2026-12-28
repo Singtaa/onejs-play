@@ -22,7 +22,7 @@ addEventListener("message", ({ data: { source, type, payload } }) => {
         tell("started", { ms: 1 })
         requestAnimationFrame(() => tell("live"))
     }
-    if (type === "shown" && payload.focus) { window.focus(); canvas.focus() }
+    if (type === "shown" && payload.focus && document.hasFocus()) canvas.focus()
 })
 tell("here")
 </script>`

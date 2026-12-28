@@ -184,7 +184,7 @@ const words = {
         if (audible) for (const frame of frames) frame.calls = frame.calls.filter(([name]) => name !== "blur")
         __ojPlay.beside.take(frames)
     },
-    shown({ focus, lock }) { sound(true); if (focus) { focus_(); canvas.focus() } if (lock) words.locked({ on: true }) },
+    shown({ focus, lock }) { sound(true); if (focus && document.hasFocus()) canvas.focus(); if (lock) words.locked({ on: true }) },
     hidden() { sound(false) },
     end() { __ojPlay.beside.end(); locked = false },
     /* The page has the mouse, or let it go, or the browser would not give it. */
@@ -210,8 +210,8 @@ const words = {
         tell("answer " + name, { value })
     },
 }
-const focus_ = () => { try { window.focus() } catch {} }
-/* A cart that came in while the keys were elsewhere has not had its canvas focused yet. */
+/* The page gives this frame the keys, and never takes them itself: they may have gone back to the code before "shown" is
+   read. A cart that came in while they were elsewhere, or before they arrive, has not had its canvas focused yet. */
 addEventListener("focus", () => { if (document.activeElement === null || document.activeElement === document.body) canvas.focus() })
 addEventListener("message", (e) => {
     if (e.source !== parent || e.origin !== HOST) return
