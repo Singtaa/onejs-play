@@ -95,15 +95,22 @@ beforeAll(async () => {
 afterAll(async () => { await browser?.close(); server?.close(); plain?.close() })
 
 it("goes on while new code starts in either frame, and the cart finds what it kept", async () => {
-    // Two frames, the second kept ready.
-    for (const from = Date.now(); Object.keys(await carts("1")).length < 2;) {
-        expect(Date.now() - from, "the two frames never came up: " + JSON.stringify(await carts("document.body.innerText"))).toBeLessThan(120_000)
-        await wait(500)
+    // Two containers up, the second kept ready. The page gives up on a second one that takes over 20 s, and from
+    // then on new code goes in place: a runner busy with the other files can be that slow, so the page is opened again.
+    const up = async () => {
+        const said = await carts("typeof __ojPlay !== 'undefined'")
+        return said["/cart"] === true && said["/cart?apart"] === true
     }
-    await wait(3000)
-    // A frame that is busy with its start may not answer in time the first time it is asked.
+    let both = false
+    for (let go = 1; go <= 4 && !both; go++) {
+        if (go > 1) await browser.navigate(server.url)
+        for (const from = Date.now(); !(both = await up()) && Date.now() - from < 40_000;) await wait(500)
+        await wait(3000)
+        both &&= await up()
+    }
+    expect(both, "the two containers never came up: " + JSON.stringify(await carts("document.body.innerText"))).toBe(true)
     let kept: Record<string, any> = {}
-    for (const from = Date.now(); Object.keys(kept).length < 2 && Date.now() - from < 60_000;) kept = { ...kept, ...await carts("localStorage.getItem('best')") }
+    for (const from = Date.now(); Object.keys(kept).length < 2 && Date.now() - from < 10_000;) kept = { ...kept, ...await carts("localStorage.getItem('best')") }
     expect(kept).toEqual({ "/cart": "42", "/cart?apart": "42" })
     // The cart on screen asks for the mouse after a press, as input.mouse.lock() does; a machine with no mouse skips that call.
     for (const type of ["mousePressed", "mouseReleased"]) await browser.send("Input.dispatchMouseEvent", { type, x: 480, y: 270, button: "left", clickCount: 1 })
@@ -131,4 +138,4 @@ it("goes on while new code starts in either frame, and the cart finds what it ke
         expect(longest, `build ${n}`).toBeLessThan(MOST_MS)
         expect(await browser.eval("document.pointerLockElement !== null"), "the lock was lost").toBe(true)
     }
-}, 240_000)
+}, 300_000)
