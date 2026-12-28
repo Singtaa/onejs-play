@@ -36,13 +36,16 @@ async function run({ session, contextId }: Place, expression: string, ms?: numbe
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
     return result.value
 }
-/** What each of the cart's documents says to an expression, by address. */
+/**
+ * What each of the cart's documents says to an expression, by address. One that goes away in the middle of the question
+ * never answers it, so there is one question, and a document that is silent for three seconds is left out: whoever asks
+ * either asks again or finds it missing.
+ */
 async function carts(expression: string): Promise<Record<string, any>> {
     const said: Record<string, any> = {}
     for (const place of [...places]) {
-        // One whose process went away in the middle of the question never answers it.
-        const address = await run(place, "location.pathname + location.search", 3000).catch(() => "")
-        if (address.startsWith("/cart")) said[address] = await run(place, expression)
+        const answer = await run(place, `location.pathname.startsWith("/cart") ? [location.pathname + location.search, (${expression})] : null`, 3000).catch(() => null)
+        if (answer) said[answer[0]] = answer[1]
     }
     return said
 }
