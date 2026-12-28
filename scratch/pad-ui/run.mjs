@@ -51,7 +51,7 @@ async function main() {
     const [{ build }, { ensureRuntime, serve, streamingFetcher }, { launch }] = [await from("game.mjs"), await from("local.mjs"), await from("chrome.mjs")]
     const SITE = "https://play.onejs.com", root = path.join(here, "cart"), sleep = (ms) => new Promise((r) => setTimeout(r, ms))
     const built = await build(root), runtime = await ensureRuntime(SITE, RUNTIME, (l) => console.error(l))
-    const server = await serve({ runtime, root, manifest: { name: "Pad UI", runtime: RUNTIME }, bundle: () => built.code, site: SITE, fetchStreaming: streamingFetcher(SITE, RUNTIME) })
+    const server = await serve({ runtime, root, manifest: { name: "Pad UI", runtime: RUNTIME }, bundle: () => built.code, site: "http://127.0.0.1:*" /* who may frame the cart */, fetchStreaming: streamingFetcher(SITE, RUNTIME) })
     const browser = await launch({ gpu: process.env.GPU === "1", window: [960, 540] })
     try {
         // A page of the same server with nothing of its own, so the frame can be read from here.
@@ -60,7 +60,7 @@ async function main() {
             document.getElementById("cart").src = ${JSON.stringify(server.url)} })()`)
         const cart = (js) => browser.eval(`document.getElementById("cart").contentWindow.eval(${JSON.stringify(js)})`)
         const until = async (js, s) => { for (let i = 0; i < s * 4; i++) { if (await cart(js).catch(() => false)) return true; await sleep(250) } return false }
-        if (!await until("globalThis.padUi?.ready === true", 90)) { console.log("the cart never started: nothing was compared"); return 3 }
+        if (!await until("globalThis.padUi?.ready === true", 90)) { console.log("the cart never started: nothing was compared. The frame says: " + await cart("document.body.innerText").catch((e) => e.message)); return 3 }
         await cart(`(() => { const P = globalThis.__pad = { axes: [0, 0, 0, 0], buttons: Array(17).fill(0) }
             Object.defineProperty(Navigator.prototype, "getGamepads", { configurable: true, value: () => [{ index: 0, id: "Made by the check", connected: true, mapping: "standard", timestamp: performance.now(),
                 axes: [...P.axes], buttons: P.buttons.map((value) => ({ value, pressed: value > 0.1, touched: value > 0 })) }, null, null, null] })
