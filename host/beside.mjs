@@ -18,8 +18,8 @@
  * mouse for a cart that asked for it, and the mouse stood still for half a second at every second
  * save, while new code started in that frame (issue #31). `ojplay run` serves it on a second port with
  * this same header, as two ports are one site and one site's pages share a process without it (504 ms
- * of work in the first frame cost such a page 501 ms without the header, 4 ms with it); the site
- * serves it from a host of its own. What a cart keeps in the browser belongs to the frames' origin and
+ * of work in the first frame cost such a page 501 ms without the header, 4 ms with it). The site
+ * serves it from a host beside the carts' own, which is one site too, with the header as well. What a cart keeps in the browser belongs to the frames' origin and
  * to the site at the top, and neither has moved. Two names for this machine, `localhost` around
  * `127.0.0.1`, would be two sites, and the saves would be gone.
  *
