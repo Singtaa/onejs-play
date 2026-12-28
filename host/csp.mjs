@@ -15,9 +15,10 @@
 
 /**
  * @param {string} site The site's origin, e.g. https://play.onejs.com.
- * @param {{ store?: string | null, beacon?: { script: string, report: string } | null, anywhere?: boolean, beside?: boolean }} [options]
+ * @param {{ store?: string | null, beacon?: { script: string, report: string } | null, anywhere?: boolean, within?: string | null }} [options]
+ *   `within` is the origin of the page that holds a cart's two documents (beside.mjs), for one of the two.
  */
-export function gameCsp(site, { store = null, beacon = null, anywhere = false, beside = false } = {}) {
+export function gameCsp(site, { store = null, beacon = null, anywhere = false, within = null } = {}) {
     const extra = (...origins) => origins.filter((o) => typeof o === "string" && o !== "").map((o) => ` ${o}`).join("")
     return [
         "default-src 'none'",
@@ -48,10 +49,8 @@ export function gameCsp(site, { store = null, beacon = null, anywhere = false, b
         "style-src 'self' 'unsafe-inline'",
         `font-src 'self' data:${extra(store)}`,
         "worker-src 'self' blob:",
-        // A page holding a cart's two documents (beside.mjs) is on the cart's own
-        // origin, frames them, and is framed by the site in its turn.
-        ...(beside ? ["frame-src 'self'"] : []),
-        `frame-ancestors ${anywhere ? "*" : beside ? `'self' ${site}` : site}`,
+        // The site frames the page that holds the two, so both are above them.
+        `frame-ancestors ${anywhere ? "*" : site}${anywhere ? "" : extra(within)}`,
         "base-uri 'none'",
         "form-action 'none'",
     ].join("; ")

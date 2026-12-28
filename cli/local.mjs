@@ -13,7 +13,7 @@ import http from "node:http"
 import os from "node:os"
 import path from "node:path"
 import { containerBoot } from "../host/boot.mjs"
-import { APART, BESIDE_FRAME, BESIDE_PAGE } from "../host/beside.mjs"
+import { APART, BESIDE_PAGE, besideFrame } from "../host/beside.mjs"
 import { gameCsp } from "../host/csp.mjs"
 import { contentTypeOf, leftAsPointer, resolveAsset } from "./assets.mjs"
 import { DEFAULT_SITE } from "./site.mjs"
@@ -147,10 +147,11 @@ const REPORT = `function report(type, payload) {
 
 /**
  * The page `ojplay run --watch` opens: the cart in one of two frames, so a save's new code starts
- * beside the running cart and takes over without stopping it (host/beside.mjs). It answers the
- * command line's words itself, since the cart is in a document this one cannot reach into.
+ * beside the running cart and takes over without stopping it (host/beside.mjs). It is at a port of
+ * its own, and the frames at `cart`, the address the cart has without --watch, where its saves are.
+ * It answers the command line's words itself, since the cart is in a document this one cannot reach into.
  */
-function watchPage(manifest) {
+function watchPage(manifest, cart) {
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -164,7 +165,7 @@ function watchPage(manifest) {
 ${REPORT}
 ${BESIDE_PAGE}
 const beside = makeBeside({
-    frame: "/cart", apart: "/cart?apart", into: document.body, warm: true,
+    frame: ${JSON.stringify(cart + "cart")}, apart: ${JSON.stringify(cart + "cart?apart")}, into: document.body, warm: true,
     hear: (type, payload) => { if (type === "console") (console[payload.level] || console.log).call(console, payload.text) },
 })
 let frames = 0
@@ -185,11 +186,11 @@ bundle().then((source) => beside.first(source)).then((ms) => report("ready", { m
 </html>`
 }
 
-function hostPage(manifest, { light = false, record = false, beside = false } = {}) {
+function hostPage(manifest, { light = false, record = false, within = null } = {}) {
     const boot = containerBoot({
         runtime: "/runtime",
         manifest,
-        ...(beside ? { bundle: BESIDE_FRAME, report: "" } : { bundle: BUNDLE, report: REPORT }),
+        ...(within !== null ? { bundle: besideFrame(within), report: "" } : { bundle: BUNDLE, report: REPORT }),
         ...(light ? { light: LIGHT_RECORDER } : {}),
     })
     return `<!doctype html>
@@ -212,7 +213,7 @@ function hostPage(manifest, { light = false, record = false, beside = false } = 
 // What the command line calls to swap in a new build without reloading the
 // 14 MB behind it. Reports the way the boot does. With keepState the cart goes on from its
 // state where the new code still fits it; an engine from before 1.14.1 starts it over.
-${beside ? "" : `globalThis.__ojLocal = {
+${within !== null ? "" : `globalThis.__ojLocal = {
     async reload(keepState) {
         const source = await bundle()
         if (keepState && globalThis.__ojPlay && globalThis.__ojPlay.keepStateOnSwap) globalThis.__ojPlay.keepStateOnSwap()
@@ -233,6 +234,8 @@ ${beside ? "" : `globalThis.__ojLocal = {
 </html>`
 }
 
+/** A server's origin, by the name the browser came by: another name for this machine is another site, with other saves. */
+const originOf = (server, req = null) => `http://${/^localhost(:|$)/.test(req?.headers.host ?? "") ? "localhost" : "127.0.0.1"}:${server.address().port}`
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" })[c])
 
 /**
@@ -248,8 +251,8 @@ const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "
  * container records the game's pipelines (RECORD_PIPELINES). `pipelines` is
  * asked for a game's set by its container key, and answers its gzipped bytes or
  * null, which is served as the game's origin serves it, at
- * /pipelines/<key>.json.gz. With `watching`, the page at / holds the cart in a frame at /cart
- * (watchPage).
+ * /pipelines/<key>.json.gz. With `watching`, the page at / is one at another port that holds the
+ * cart in a frame at /cart (watchPage).
  */
 export function serve({ runtime, root, manifest, bundle, site = DEFAULT_SITE, port = 0, refused = () => {}, fetchStreaming = null, light = false, record = false, pipelines = null, watching = false }) {
     // When the browser first asked for the page, so a navigate that times out
@@ -264,12 +267,14 @@ export function serve({ runtime, root, manifest, bundle, site = DEFAULT_SITE, po
         const url = decodeURIComponent((req.url ?? "/").split("?")[0])
         const send = (code, body, type) => { res.writeHead(code, { "content-type": type, "cache-control": "no-store" }); res.end(body) }
         if (watching && url === "/cart") {
-            res.writeHead(200, { "content-type": TYPES[".html"], "cache-control": "no-store", "content-security-policy": gameCsp(site, { beside: true }), ...(/[?]apart$/.test(req.url) ? APART : {}) })
-            return res.end(hostPage(manifest, { record, beside: true }))
+            const within = originOf(around, req)
+            res.writeHead(200, { "content-type": TYPES[".html"], "cache-control": "no-store", "content-security-policy": gameCsp(site, { within }), ...(/[?]apart$/.test(req.url) ? APART : {}) })
+            return res.end(hostPage(manifest, { record, within }))
         }
         if (url === "/" && watching) {
             pageAskedAt ??= Date.now()
-            return send(200, watchPage(manifest), TYPES[".html"])
+            res.writeHead(302, { location: originOf(around, req) + "/", "cache-control": "no-store" })
+            return res.end()
         }
         if (url === "/") {
             pageAskedAt ??= Date.now()
@@ -332,9 +337,18 @@ export function serve({ runtime, root, manifest, bundle, site = DEFAULT_SITE, po
         stream.on("data", (chunk) => { runtimeSent += chunk.length })
         stream.pipe(res)
     })
-    return new Promise((resolve) => {
-        server.listen(port, "127.0.0.1", () => {
-            resolve({ url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close(), pageAskedAt: () => pageAskedAt, runtimeSent: () => runtimeSent })
-        })
+    // The page around a watched cart, which must not share the first frame's thread (host/beside.mjs).
+    const around = !watching ? null : http.createServer((req, res) => {
+        if (req.url === "/") {
+            res.writeHead(200, { "content-type": TYPES[".html"], "cache-control": "no-store", ...APART })
+            return res.end(watchPage(manifest, originOf(server, req) + "/"))
+        }
+        const isBundle = (req.url ?? "").startsWith("/bundle.js")
+        res.writeHead(isBundle ? 200 : req.url === "/favicon.ico" ? 204 : 404, { "content-type": TYPES[".js"], "cache-control": "no-store" })
+        res.end(isBundle ? bundle() : "")
     })
+    const listen = (s, at) => new Promise((resolve) => s.listen(at, "127.0.0.1", resolve))
+    return Promise.all([listen(server, port), around === null ? null : listen(around, 0)]).then(() => ({
+        url: originOf(server) + "/", close: () => { server.close(); around?.close() }, pageAskedAt: () => pageAskedAt, runtimeSent: () => runtimeSent,
+    }))
 }

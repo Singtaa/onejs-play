@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { BESIDE_FRAME, BESIDE_PAGE } from "../host/beside.mjs"
+import { BESIDE_PAGE, besideFrame } from "../host/beside.mjs"
 
 /**
  * The page that holds a cart's two frames, run against frames that only talk.
@@ -63,8 +63,8 @@ function page(options: object = {}, nested = false) {
     const window = { top: nested ? {} : null as unknown }
     if (!nested) window.top = window
     const make = new Function("window", "document", "location", "addEventListener", "removeEventListener", BESIDE_PAGE + "\nreturn makeBeside")(
-        window, doc, { origin }, doc.addEventListener, (type: string, fn: (e: unknown) => void) => { listeners[type] = listeners[type]!.filter((f) => f !== fn) })
-    return make({ frame: "/cart", apart: "/cart?apart", into: { append() {} }, hear: (type: string, payload: Record<string, unknown>) => consoleLines.push({ type, payload }), ...options })
+        window, doc, { href: "https://page.example/" }, doc.addEventListener, (type: string, fn: (e: unknown) => void) => { listeners[type] = listeners[type]!.filter((f) => f !== fn) })
+    return make({ frame: origin + "/cart", apart: origin + "/cart?apart", into: { append() {} }, hear: (type: string, payload: Record<string, unknown>) => consoleLines.push({ type, payload }), ...options })
 }
 const said = (frame: Fake) => frame.heard.map((w) => w.type)
 const shown = () => frames.filter((f) => !f.removed && f.style.opacity === "1").sort((a, b) => Number(b.style.zIndex) - Number(a.style.zIndex))[0]!
@@ -87,7 +87,7 @@ describe("new code beside the running cart", () => {
         const beside = page()
         expect(await beside.first("one")).toBe(5)
         await beside.swap("two")
-        expect(frames.map((f) => f.address)).toEqual(["/cart", "/cart?apart"])
+        expect(frames.map((f) => f.address)).toEqual([origin + "/cart", origin + "/cart?apart"])
         expect(said(frames[0]!).filter((w) => w !== "ask")).toEqual(["first", "leave", "hidden"])
         expect(said(frames[1]!)).toEqual(["first", "start", "shown"])
         expect(frames[1]!.heard[1]!.payload).toMatchObject({ source: "two", left: { state: "s" }, touched: true })
@@ -356,5 +356,5 @@ it("passes on what the site's own code in a frame says, with whether that frame 
 })
 
 it("the frame's script parses", () => {
-    expect(() => new Function("canvas", "manifest", "startGame", "engine", BESIDE_FRAME)).not.toThrow()
+    expect(() => new Function("canvas", "manifest", "startGame", "engine", besideFrame("https://page.example"))).not.toThrow()
 })
