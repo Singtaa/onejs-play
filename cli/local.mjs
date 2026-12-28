@@ -8,6 +8,7 @@
  * to test what ships. Those URLs are immutable, so a version fetched once is
  * good for ever.
  */
+import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
 import os from "node:os"
@@ -49,6 +50,24 @@ export function runtimeDir(version) {
 }
 
 /**
+ * Writes a downloaded file whole under its final name. The unfinished file has a
+ * name of its own, since two ojplay processes can fetch one container at the
+ * same time: with one name between them, the first to finish took the other's
+ * away. Windows refuses to replace a file somebody is reading, and then the
+ * file is already there, whole, from the other process.
+ */
+export function keepWhole(file, bytes) {
+    const partial = `${file}.${randomUUID()}.part`
+    fs.writeFileSync(partial, bytes)
+    try {
+        fs.renameSync(partial, file)
+    } catch (error) {
+        fs.rmSync(partial, { force: true })
+        if (!fs.existsSync(file)) throw error
+    }
+}
+
+/**
  * Makes sure the container for `version` is on disk, fetching what is
  * missing from the site. Reports each fetch through `say`.
  *
@@ -71,9 +90,7 @@ export async function ensureRuntime(site, version, say = () => {}) {
         if (name.endsWith(".wasm") && bytes.subarray(0, 4).toString("latin1") !== "\0asm") {
             throw new Error(`${url} is not a wasm module (${bytes.length} bytes)`)
         }
-        const partial = file + ".part"
-        fs.writeFileSync(partial, bytes)
-        fs.renameSync(partial, file)
+        keepWhole(file, bytes)
         say(`  ${name}: ${(bytes.length / 1048576).toFixed(1)} MB`)
     }
     return dir
@@ -321,8 +338,7 @@ export function serve({ runtime, root, manifest, bundle, site = DEFAULT_SITE, po
                 const bytes = await fetchStreaming(url.slice("/runtime/".length))
                 if (bytes !== null) {
                     fs.mkdirSync(path.dirname(file), { recursive: true })
-                    fs.writeFileSync(file + ".part", bytes)
-                    fs.renameSync(file + ".part", file)
+                    keepWhole(file, bytes)
                 }
             } catch (error) {
                 return send(502, `could not fetch ${url}: ${error.message}`, "text/plain")
