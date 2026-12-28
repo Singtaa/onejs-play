@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Playing a cart's buttons with a gamepad: cart/ has two rows of three. The stick and the D-pad move the focus, A presses
- * and B is Cancel, as in a Unity build, and only while the cart has the focus. The cart runs in a frame, as on the site,
+ * Playing a cart's buttons with a gamepad: cart/ has two rows of three. The stick and the D-pad move the focus, A submits
+ * and B is Cancel, as in a Unity build, and only while the cart has the focus. Up to engine 1.18.0 the D-pad does nothing
+ * and A gives a plain Button onNavigationSubmit but no onClick; the steps that ask for those say from which engine on. The cart runs in a frame, as on the site,
  * with a button beside it that takes the focus away. No test machine has a controller, so the frame's
  * Navigator.prototype.getGamepads answers with one made here, so the page's own rules stand before it as before a real
  * one. What a real one sends through USB or Bluetooth is not tried.
@@ -13,32 +14,41 @@
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-/** Each step: what the player does, and what the cart must show after it. `away` runs with the focus beside the cart. */
+/** The first engine in which the D-pad moves the focus and a submit is a click as well. */
+export const DPAD_AND_CLICK = "1.19.0"
+
+/** Each step: what the player does, and what the cart must show after it. `away` runs with the focus beside the cart, `since` only on that engine or a newer one. */
 export const STEPS = [
     { what: "stick right moves one button on", pad: { axes: [1, 0, 0, 0] }, focus: "a2" },
     { what: "stick down moves a row down", pad: { axes: [0, 1, 0, 0] }, focus: "b2" },
-    { what: "D-pad right moves one button on", pad: { button: 15 }, focus: "b3" },
-    { what: "D-pad up moves a row up", pad: { button: 12 }, focus: "a3" },
-    { what: "A presses the button once", pad: { button: 0 }, focus: "a3", clicks: 1 },
-    { what: "B is Cancel, once", pad: { button: 1 }, focus: "a3", cancels: 1 },
-    { what: "stick left does nothing with the focus elsewhere", away: true, pad: { axes: [-1, 0, 0, 0] }, focus: "a3" },
-    { what: "A does nothing with the focus elsewhere", away: true, pad: { button: 0 }, focus: "a3" },
-    { what: "back in the cart the stick moves again", pad: { axes: [-1, 0, 0, 0] }, focus: "a2" },
+    { what: "A submits the button once", pad: { button: 0 }, focus: "b2", submits: 1 },
+    { what: "B is Cancel, once", pad: { button: 1 }, focus: "b2", cancels: 1 },
+    { what: "stick left does nothing with the focus elsewhere", away: true, pad: { axes: [-1, 0, 0, 0] }, focus: "b2" },
+    { what: "A does nothing with the focus elsewhere", away: true, pad: { button: 0 }, focus: "b2" },
+    { what: "back in the cart the stick moves again", pad: { axes: [-1, 0, 0, 0] }, focus: "b1" },
+    { what: "D-pad right moves one button on", since: DPAD_AND_CLICK, pad: { button: 15 }, focus: "b2" },
+    { what: "D-pad up moves a row up", since: DPAD_AND_CLICK, pad: { button: 12 }, focus: "a2" },
 ]
 
-/** `seen`: for each step, { focus, clicks, cancels, held, padHeld } with the counts of that step alone. */
-export function verdict(seen) {
-    const lines = STEPS.map((s, i) => {
+/** Whether an engine has what came with `since`; a trial engine (9.9.x) has whatever it was built with, and is asked. */
+const has = (engine, since) => since === undefined || engine.localeCompare(since, "en", { numeric: true }) >= 0
+export const stepsFor = (engine) => STEPS.filter((s) => has(engine, s.since))
+
+/** `seen`: for each step of this engine, { focus, submits, clicks, cancels, held } with the counts of that step alone. */
+export function verdict(seen, engine) {
+    const steps = stepsFor(engine), lines = steps.map((s, i) => {
         const r = seen[i], wrong = []
         if (r === undefined) return `FAIL ${s.what}: not run`
         if (r.focus !== s.focus) wrong.push(`the focus is on ${r.focus || "nothing"}, not ${s.focus}`)
-        if (r.clicks !== (s.clicks ?? 0)) wrong.push(`${r.clicks} presses, not ${s.clicks ?? 0}`)
+        if (r.submits !== (s.submits ?? 0)) wrong.push(`${r.submits} submits, not ${s.submits ?? 0}`)
+        if (has(engine, DPAD_AND_CLICK) && r.clicks !== (s.submits ?? 0)) wrong.push(`${r.clicks} clicks, not ${s.submits ?? 0}`)
         if (r.cancels !== (s.cancels ?? 0)) wrong.push(`${r.cancels} Cancels, not ${s.cancels ?? 0}`)
         if (r.held === !!s.away) wrong.push(s.away ? "input.gamepad still reads it" : "input.gamepad does not read it")
         return `${wrong.length ? "FAIL" : "ok  "} ${s.what}${wrong.length ? ": " + wrong.join("; ") : ""}`
     })
     const failed = lines.filter((l) => l.startsWith("FAIL")).length
-    return { code: failed ? 1 : 0, lines: [...lines, failed ? `FAIL: ${failed} of ${STEPS.length}` : `PASS: ${STEPS.length} of ${STEPS.length}`] }
+    const later = STEPS.filter((s) => !steps.includes(s)).map((s) => `not asked of ${engine}: ${s.what} (from ${s.since})`)
+    return { code: failed ? 1 : 0, lines: [...lines, ...later, failed ? `FAIL: ${failed} of ${steps.length}` : `PASS: ${steps.length} of ${steps.length}`] }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = await main()
@@ -73,7 +83,7 @@ async function main() {
         const read = () => cart("JSON.stringify({ focus: padUi.focus, clicks: padUi.clicks.length, submits: padUi.submits.length, cancels: padUi.cancels, pad: padUi.pad, has: document.hasFocus() })").then(JSON.parse)
         const seen = []
         let away = false
-        for (const s of STEPS) {
+        for (const s of stepsFor(RUNTIME)) {
             if (away !== !!s.away) await focusIn(away = !!s.away)
             const before = await read()
             const { axes = [0, 0, 0, 0], button = -1 } = s.pad
@@ -86,9 +96,9 @@ async function main() {
             const after = await read()
             if (process.env.VERBOSE) console.log(JSON.stringify({ step: s.what, before, during, after }))
             const pushed = during.pad !== null && (button === 0 ? during.pad.a : axes[0] !== 0 ? Math.abs(during.pad.x) > 0.5 : !s.away)
-            seen.push({ focus: after.focus, clicks: after.clicks - before.clicks, cancels: after.cancels - before.cancels, held: pushed })
+            seen.push({ focus: after.focus, submits: after.submits - before.submits, clicks: after.clicks - before.clicks, cancels: after.cancels - before.cancels, held: pushed })
         }
-        const { code, lines } = verdict(seen)
+        const { code, lines } = verdict(seen, RUNTIME)
         for (const l of lines) console.log(l)
         return code
     } finally { await browser.close(); server.close() }
