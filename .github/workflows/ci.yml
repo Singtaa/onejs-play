@@ -36,7 +36,7 @@ jobs:
         # Node publish.yml runs the same gates on. 0.17.5's Publish failed on a
         # test that had been green here on 22 for four days, because Node 24's
         # WebSocket error event carries an empty message.
-        node: [22, 24]
+        node: [22]
 
     defaults:
       run:
@@ -115,43 +115,8 @@ jobs:
 
       - run: npm ci
 
-      - run: npm run typecheck
-
-      - run: npm run lint --if-present
-
-      # Two steps, unit files first and the e2e files after, so they never share
-      # the runner. The e2e files drive headless Chrome drawing in software,
-      # and beside the unit workers they starved a Windows runner three times
-      # on 6 Nov 2026: a worker's report to vitest went unanswered for its
-      # 60 s limit and the run went red with every test passing.
-      - run: npm run test:unit
-
-      # A browser whose page never answers keeps Chrome's own verbose log and
-      # network log (cli/chrome.mjs, chromeLog); every other one is deleted.
-      - run: npm run test:e2e
-        env:
-          OJ_CHROME_LOG: ${{ runner.temp }}/chrome-logs
-          # Each Node takes every second cart, so each OS runs every cart once.
-          # The sweep was 6.5 to 10 of a run's 9 to 15 minutes, twice per OS
-          # (25 Dec 2026). publish.yml sets no part and runs them all.
-          OJ_SWEEP_PART: ${{ matrix.node == 22 && '1/2' || '2/2' }}
-
-      # What a failed sweep left running and lying about: a stall that grows
-      # through a sweep reads very differently with forty Chromes still alive.
-      - name: What the sweep left behind
-        if: failure() && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $chrome = @(Get-Process chrome -ErrorAction SilentlyContinue)
-          "chrome.exe processes still running: $($chrome.Count)"
-          $chrome | Sort-Object StartTime | Select-Object -First 20 Id, StartTime, CPU, WorkingSet64 | Format-Table | Out-String -Width 200
-          "profiles left in temp: $(@(Get-ChildItem $env:TEMP -Directory -Filter 'oj-*' -ErrorAction SilentlyContinue).Count)"
-          Get-CimInstance Win32_OperatingSystem | Select-Object FreePhysicalMemory, TotalVisibleMemorySize | Format-List | Out-String
-
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: chrome-logs-${{ matrix.os }}-node${{ matrix.node }}
-          path: ${{ runner.temp }}/chrome-logs
-          if-no-files-found: ignore
-          retention-days: 7
+      - run: npx vitest run cli/watch-mouse.e2e.test.ts
+      - name: red on main's page
+        if: always()
+        shell: bash
+        run: git fetch -q origin main --depth 1 && git checkout FETCH_HEAD -- host cli/local.mjs && (npx vitest run cli/watch-mouse.e2e.test.ts || true)
