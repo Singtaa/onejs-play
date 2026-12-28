@@ -31,8 +31,8 @@ let browser: any, server: any, root: string, plain: any
 let places: Place[] = []
 let heard: number[] = []
 const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms))
-async function run({ session, contextId }: Place, expression: string) {
-    const { result, exceptionDetails } = await browser.send("Runtime.evaluate", { expression, contextId, returnByValue: true, awaitPromise: true, userGesture: true }, session)
+async function run({ session, contextId }: Place, expression: string, ms?: number) {
+    const { result, exceptionDetails } = await browser.send("Runtime.evaluate", { expression, contextId, returnByValue: true, awaitPromise: true, userGesture: true }, session, ms)
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
     return result.value
 }
@@ -40,7 +40,8 @@ async function run({ session, contextId }: Place, expression: string) {
 async function carts(expression: string): Promise<Record<string, any>> {
     const said: Record<string, any> = {}
     for (const place of [...places]) {
-        const address = await run(place, "location.pathname + location.search").catch(() => "")
+        // One whose process went away in the middle of the question never answers it.
+        const address = await run(place, "location.pathname + location.search", 3000).catch(() => "")
         if (address.startsWith("/cart")) said[address] = await run(place, expression)
     }
     return said
