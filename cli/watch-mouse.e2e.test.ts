@@ -68,7 +68,7 @@ beforeAll(async () => {
     const receive = browser.receive.bind(browser)
     const attach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }
     /** In place before a document runs, since new code can come up in one that was not there before it. */
-    const listen = (session?: string) => browser.send("Page.addScriptToEvaluateOnNewDocument", { source: LISTEN }, session)
+    const listen = async (session?: string) => { await browser.send("Page.enable", {}, session); await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: LISTEN }, session) }
     browser.receive = (message: Message) => {
         const { method, sessionId: session, params } = message
         // Every document there is, in the page's process or in one of its own.
