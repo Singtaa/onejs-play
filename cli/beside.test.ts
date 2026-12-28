@@ -9,7 +9,7 @@ import { BESIDE_PAGE, besideFrame } from "../host/beside.mjs"
  * does not go as planned: the cart that was running must still be the one on screen.
  */
 type Word = { type: string, payload: Record<string, unknown> }
-interface Fake { address: string, style: Record<string, string>, heard: Word[], tell(type: string, payload?: object): void, post(data: object): void, removed: boolean, element: unknown }
+interface Fake { address: string, style: Record<string, string>, heard: Word[], messages: object[], tell(type: string, payload?: object): void, post(data: object): void, removed: boolean, element: Record<string, unknown> }
 
 const origin = "https://cart.example"
 let frames: Fake[]
@@ -34,14 +34,14 @@ function element(tag: string): Record<string, unknown> {
     if (tag === "iframe") {
         const contentWindow = {
             postMessage: (data: { source: string } & Word) => {
-                if (data.source !== "oj-host") return
+                if (data.source !== "oj-host") return fake.messages.push(data)
                 fake.heard.push({ type: data.type, payload: data.payload })
                 queueMicrotask(() => answers[data.type]?.(fake, data.payload))
             },
         }
         const fake: Fake = {
             element: made, get address() { return made.src as string }, get style() { return made.style as Record<string, string> }, get removed() { return made.removed === true },
-            heard: [], tell: (type, payload = {}) => fake.post({ source: "oj-frame", type, payload }),
+            messages: [], heard: [], tell: (type, payload = {}) => fake.post({ source: "oj-frame", type, payload }),
             post: (data) => { for (const fn of listeners.message ?? []) fn({ source: contentWindow, origin, data }) },
         }
         made.contentWindow = contentWindow
@@ -75,7 +75,7 @@ beforeEach(() => {
     answers = {
         first: (f, { source }) => f.tell(source === null ? "empty" : "ready", { ms: 5, apart: f.address.includes("apart"), beside: true }),
         ask: (f, { name }) => f.tell("answer " + name, { value: name === "drawn" ? null : false }),
-        leave: (f) => f.tell("left", { left: { state: "s", now: 1, held: [] }, touched: true, focused: true }),
+        leave: (f) => f.tell("left", { left: { state: "s", now: 1, held: [] }, touched: true }),
         start: (f) => { f.tell("started", { ms: 400 }); f.tell("live") },
         swap: (f) => f.tell("swapped", { ms: 480 }),
     }
@@ -165,6 +165,8 @@ describe("a swap in place instead", () => {
         await inPlace(beside)
         expect(frames.filter((f) => !f.removed)).toEqual([frames[0]])
         expect(frames.length).toBe(2)
+        beside.post({ type: "file" }, true)
+        expect(frames[1]!.messages).toEqual([])
     })
 
     it("on a container that cannot start beside", async () => {
@@ -186,7 +188,7 @@ describe("a swap in place instead", () => {
     it("for a cart that became so after the second was opened", async () => {
         const beside = page()
         await beside.first("one")
-        answers.leave = (f) => f.tell("left", { left: null, touched: true, focused: true })
+        answers.leave = (f) => f.tell("left", { left: null, touched: true })
         await inPlace(beside)
     })
 
@@ -209,6 +211,7 @@ describe("the mouse a cart has locked", () => {
     it("stays locked over a swap, and moves the cart that shows", async () => {
         const beside = page()
         await beside.first("one")
+        active = shown().element
         frames[0]!.tell("lock")
         expect(frames[0]!.heard.at(-1)).toEqual({ type: "locked", payload: { on: true, refused: false } })
         await beside.swap("two")
@@ -297,9 +300,46 @@ describe("the keys", () => {
         await beside.first("one")
         active = frames[0]!.element
         pageHasKeys = false
-        answers.leave = (f) => f.tell("left", { left: { state: "s", now: 1, held: [] }, touched: true, focused: false })
         await beside.swap("two")
     }
+
+    it("stay in the code when typing starts during a swap", async () => {
+        const beside = page({}, true)
+        await beside.first("one")
+        active = shown().element
+        // Even a frame that still reports focus at leave cannot speak for the end of the swap.
+        answers.leave = (f) => f.tell("left", { left: {}, focused: true })
+        answers.start = (f) => {
+            pageHasKeys = false
+            f.tell("live")
+        }
+        await beside.swap("two")
+        expect(shownSays(shown())).toBe(false)
+        vi.advanceTimersByTime(150)
+        expect(active).toBe(frames[0]!.element)
+    })
+
+    it("keeps only the shown cart in the Tab order", async () => {
+        const beside = page()
+        await beside.first("one")
+        active = shown().element
+        const order = () => frames.map((f) => f.element.tabIndex ?? 0)
+        beside.soon()
+        await vi.advanceTimersByTimeAsync(200)
+        expect(order()).toEqual([0, -1])
+        answers.start = () => {}
+        const swap = beside.swap("two")
+        await vi.advanceTimersByTimeAsync(0)
+        expect(order()).toEqual([0, -1])
+        frames[1]!.element.focus = () => {
+            expect(order()).toEqual([0, 0])
+            active = frames[1]!.element
+        }
+        frames[1]!.tell("live")
+        await swap
+        expect(order()).toEqual([-1, 0])
+        expect(active).toBe(shown().element)
+    })
 
     it("stay in the editor, for somebody who types on while the new code comes in", async () => {
         await typingBeside(true)
@@ -342,6 +382,35 @@ describe("the keys", () => {
         expect(shownSays(frames[1]!)).toBe(true)
         expect(active).toBe(frames[1]!.element)
     })
+})
+
+it("ends the cart that left before new code starts in its frame, however soon the next save comes", async () => {
+    const beside = page()
+    await beside.first("one")
+    await beside.swap("two")
+    const again = beside.swap("three")
+    await vi.advanceTimersByTimeAsync(200)
+    await again
+    expect(shown()).toBe(frames[0])
+    const words = frames[0]!.heard.map((w) => w.type)
+    expect(words.filter((w) => w === "end" || w === "start")).toEqual(["end", "start"])
+})
+
+it("sends file and grant to the spare before it is ready", async () => {
+    const beside = page()
+    await beside.first("one")
+    const file = { source: "oj-editor", type: "file", file: "chapter.tsx" }
+    const grant = { source: "oj-site", type: "grant" }
+    const shader = { source: "oj-editor", type: "shader" }
+    answers.first = (f) => {
+        beside.post(file, true)
+        beside.post(grant, true)
+        beside.post(shader)
+        f.tell("empty", { apart: true })
+    }
+    await beside.swap("two")
+    expect(frames[0]!.messages).toEqual([file, grant, shader])
+    expect(shown().messages).toEqual([file, grant])
 })
 
 it("passes on what the site's own code in a frame says, with whether that frame shows", async () => {

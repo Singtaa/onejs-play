@@ -17,8 +17,11 @@ addEventListener("message", ({ data: { source, type, payload } }) => {
     if (source !== "oj-host") return
     if (type === "first") tell(payload.source === null ? "empty" : "ready", { ms: 1, apart: location.search.includes("apart"), beside: true })
     if (type === "ask") tell("answer " + payload.name, { value: payload.name === "drawn" ? null : false })
-    if (type === "leave") tell("left", { left: { state: "s", now: 1, held: [] }, touched: true, focused: document.hasFocus() })
-    if (type === "start") { tell("started", { ms: 1 }); tell("live") }
+    if (type === "leave") tell("left", { left: { state: "s", now: 1, held: [] }, touched: true })
+    if (type === "start") {
+        tell("started", { ms: 1 })
+        requestAnimationFrame(() => tell("live"))
+    }
     if (type === "shown" && payload.focus) { window.focus(); canvas.focus() }
 })
 tell("here")
@@ -83,7 +86,7 @@ describe("the keys, in a browser", () => {
             response.writeHead(200, headers)
             if (request.url!.startsWith("/cart")) response.end(CART)
             // Another site than the frame's, as the editor's page is.
-            else response.end(`<input id="code"><iframe id="game" src="${at(around)}/holder" style="display:block;width:600px;height:400px;border:0"></iframe>`)
+            else response.end(`<input id="code"><iframe id="game" src="${at(around)}/holder" style="display:block;width:600px;height:400px;border:0"></iframe><input id="after">`)
         }).listen(0)
         await new Promise((ok) => server.once("listening", ok))
         browser = await launch({ window: [800, 600] })
@@ -145,5 +148,11 @@ describe("the keys, in a browser", () => {
             }
             expect(await keysOnce(on, holder, first, second)).toBe(on)
         }
+
+        // The first frame is on screen. Tab should skip its neighbour and leave the holder.
+        for (const type of ["rawKeyDown", "keyUp"]) await browser.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 })
+        await wait(250)
+        expect(await run(second, "document.hasFocus()")).toBe(false)
+        expect(await browser.eval("document.activeElement.id")).toBe("after")
     }, 60_000)
 })

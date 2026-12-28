@@ -157,7 +157,7 @@ const words = {
     leave() {
         const alone = heavy() || sockets.size > 0
         const left = alone ? null : __ojPlay.beside.leave((frame) => tell("frames", { frames: [frame] }))
-        tell("left", { left, touched: !!(navigator.userActivation && navigator.userActivation.hasBeenActive), focused: document.hasFocus() })
+        tell("left", { left, touched: !!(navigator.userActivation && navigator.userActivation.hasBeenActive) })
     },
     stay() { __ojPlay.beside.stay() },
     /* What the other cart draws with, compiled before the new one asks for it. */
@@ -240,6 +240,7 @@ export const BESIDE_PAGE = String.raw`
 function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }) {
     const origin = new URL(frame, location.href).origin
     const LONGEST = 20000
+    const opened = new Set()
     let shown = null
     let spare = null
     const took = [500]
@@ -342,7 +343,11 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
                 const wait = { types, ok, timer: setTimeout(() => { waiting.splice(waiting.indexOf(wait), 1); no(new Error("the cart did not answer " + types.join(" or ") + " in " + LONGEST / 1000 + " s")) }, LONGEST) }
                 waiting.push(wait)
             }),
-            close() { removeEventListener("message", listen); element.remove() },
+            close() {
+                opened.delete(made)
+                removeEventListener("message", listen)
+                element.remove()
+            },
         }
         function listen(e) {
             if (e.source !== element.contentWindow || e.origin !== origin || !e.data) return
@@ -362,6 +367,7 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
             const wait = waiting.find((w) => w.types.includes(type))
             if (wait) { waiting.splice(waiting.indexOf(wait), 1); clearTimeout(wait.timer); wait.ok({ type, ...payload }) }
         }
+        opened.add(made)
         addEventListener("message", listen)
         return made
     }
@@ -371,6 +377,7 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
      * second, so new code that waited covered would come in a second late (measured 1,017 ms).
      */
     const put = (made, where) => {
+        made.element.tabIndex = where === "shown" ? 0 : -1
         const style = made.element.style
         style.zIndex = where === "ready" ? 3 : where === "shown" ? 2 : 1
         style.opacity = where === "ready" ? "0.002" : "1"
@@ -412,6 +419,8 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
      * once: 0.6 to 1.4 s of stopped picture on Windows, in the cart that was still running too.
      */
     let preparing = Promise.resolve()
+    /* Until the cart that has just left the screen is told to end: a start sent before that would be ended with it. */
+    let ending = Promise.resolve()
     function prepare() {
         return preparing = preparing.then(async () => {
             if (spare === null) return
@@ -440,13 +449,14 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
     async function swapNow(source, keepState) {
         if (began === 0) fillBar()
         const from = began
+        await ending
         const next = keepState ? await keepSpare() : null
         if (next === null) return inPlace(source, keepState)
         await prepare()
         const old = shown
         const leaving = old.next("left")
         old.say("leave")
-        const { left, touched, focused } = await leaving
+        const { left, touched } = await leaving
         if (left === null) return inPlace(source, keepState)
         old.frames = (payload) => next.say("frames", payload)
         starting = next
@@ -464,11 +474,11 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
             next.say("end")
             throw error
         }
+        // A save in another window leaves the keys with a standalone cart. In the editor they may have moved to the code meanwhile.
+        const focus = document.activeElement === old.element && (window === window.top || document.hasFocus())
         put(next, "shown")
-        put(old, "under")
-        // In a page of its own (the site's editor), only when the keys are the cart's: somebody may be typing beside it.
-        const focus = focused || (document.activeElement === old.element && (window === window.top || document.hasFocus()))
         if (focus) next.element.focus()
+        put(old, "under")
         next.say("shown", { focus, lock: held() })
         old.say("hidden")
         shown = next
@@ -476,11 +486,12 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
         starting = null
         // The old picture and sound are gone by then. Its keys went over with the focus, but for a frame or two
         // the browser still gives a click to the cart that was on top, and the keys with it.
-        setTimeout(() => {
-            if (old !== shown && document.activeElement === old.element && document.hasFocus()) shown.element.focus()
+        ending = new Promise((ok) => setTimeout(() => {
+            if (document.activeElement === old.element && document.hasFocus()) shown.element.focus()
             old.frames = null
             old.say("end")
-        }, 150)
+            ok()
+        }, 150))
         return Math.round(performance.now() - from)
     }
 
@@ -511,7 +522,7 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
         calm,
         /** Hands a message of the page's own to the cart on screen, or to both frames. */
         post(message, both = false) {
-            for (const made of both ? [shown, spare] : [shown]) if (made !== null) made.element.contentWindow.postMessage(message, origin)
+            for (const made of both ? opened : shown === null ? [] : [shown]) made.element.contentWindow.postMessage(message, origin)
         },
         /** Asks the shown cart's frame for something it holds ("pipelines"). */
         ask,
