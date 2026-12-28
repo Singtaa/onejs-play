@@ -70,7 +70,7 @@ async function main() {
         await focusIn(false)
         if (!await until(`globalThis.padUi.focus === "a1"`, 5)) { console.log("the first button never had the focus: nothing was compared"); return 3 }
         console.log("RENDERER " + await cart("String(CS.UnityEngine.SystemInfo.graphicsDeviceName) + ' / ' + String(CS.UnityEngine.SystemInfo.graphicsDeviceType)"))
-        const read = () => cart("JSON.stringify({ focus: padUi.focus, clicks: padUi.clicks.length, cancels: padUi.cancels, pad: padUi.pad, has: document.hasFocus() })").then(JSON.parse)
+        const read = () => cart("JSON.stringify({ focus: padUi.focus, clicks: padUi.clicks.length, submits: padUi.submits.length, cancels: padUi.cancels, pad: padUi.pad, has: document.hasFocus() })").then(JSON.parse)
         const seen = []
         let away = false
         for (const s of STEPS) {

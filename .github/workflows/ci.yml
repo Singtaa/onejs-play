@@ -118,7 +118,7 @@ jobs:
       - name: pad before
         shell: bash
         continue-on-error: true
-        run: git fetch -q origin main --depth 1 && cp host/boot.mjs /tmp/boot.new && git show FETCH_HEAD:host/boot.mjs > host/boot.mjs && RUNTIME=1.18.0 VERBOSE=1 OJPLAY=. node scratch/pad-ui/run.mjs; cp /tmp/boot.new host/boot.mjs
+        run: git fetch -q origin main --depth 1 && cp host/boot.mjs /tmp/boot.new && git show FETCH_HEAD:host/boot.mjs > host/boot.mjs && RUNTIME=1.18.0 VERBOSE=1 OJPLAY=. node scratch/pad-ui/run.mjs || true; cp /tmp/boot.new host/boot.mjs
       - name: pad after
         shell: bash
-        run: RUNTIME=1.18.0 OJPLAY=. node scratch/pad-ui/run.mjs
+        run: git diff --stat; RUNTIME=1.18.0 VERBOSE=1 OJPLAY=. node scratch/pad-ui/run.mjs
