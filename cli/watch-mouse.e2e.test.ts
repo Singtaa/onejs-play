@@ -92,8 +92,6 @@ it("goes on while new code starts in either frame, and the cart finds what it ke
     }
     await wait(3000)
     expect(await carts("localStorage.getItem('best')")).toEqual({ "/cart": "42", "/cart?apart": "42" })
-    let x = 200
-    const move = () => browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 200 + (x++ % 400), y: 200 })
     // The cart on screen asks for the mouse after a press, as input.mouse.lock() does; a machine with no mouse skips that call.
     for (const type of ["mousePressed", "mouseReleased"]) await browser.send("Input.dispatchMouseEvent", { type, x: 480, y: 270, button: "left", clickCount: 1 })
     await carts(`location.search === "" && document.querySelector("canvas").requestPointerLock()`)
@@ -101,20 +99,17 @@ it("goes on while new code starts in either frame, and the cart finds what it ke
         expect(Date.now() - from, "the cart never got the mouse").toBeLessThan(10_000)
         await wait(100)
     }
+    // A hidden Chrome hands a locked page none of the moves it is sent (0 of 259), so the page makes them itself, on
+    // the thread a real mouse's moves come in on.
+    await browser.eval(`setInterval(() => document.pointerLockElement?.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 })), 20)`)
     for (const n of [2, 3, 4]) {
         await write(n)
         await carts(LISTEN)
-        let over = false
-        const swap = browser.eval("__ojLocal.reload(true)").finally(() => { over = true })
-        // Not waited for: a page that stands still answers a move late, and the next ones must be on their way.
-        const sent: Promise<unknown>[] = []
-        while (!over) { sent.push(move().catch(() => {})); await wait(20) }
-        await swap
-        await Promise.all(sent)
+        await browser.eval("__ojLocal.reload(true)")
         await wait(300)
         const heard = Object.values(await carts("globalThis.__heard || []")).flat().sort((a: number, b: number) => a - b) as number[]
         const longest = Math.max(...heard.slice(1).map((t, i) => t - heard[i]!))
-        console.log(`the mouse: build ${n}, ${sent.length} moves sent, ${heard.length} heard, longest gap ${Math.round(longest)} ms`)
+        console.log(`the mouse: build ${n}, ${heard.length} moves heard, longest gap ${Math.round(longest)} ms`)
         expect(heard.length, "the mouse reached no cart").toBeGreaterThan(10)
         expect(longest, `build ${n}`).toBeLessThan(MOST_MS)
         expect(await browser.eval("document.pointerLockElement !== null"), "the lock was lost").toBe(true)
