@@ -1463,6 +1463,9 @@ CI runs `test:unit` and then `test:e2e` as two steps rather than `npm test`.
 Run together, the e2e files' software-rendered Chrome starved the unit workers
 on a Windows runner: a worker's report to vitest went unanswered for vitest's
 60 s limit, and the run went red with every test passing.
+`test:e2e` runs `cli/watch-mouse.e2e.test.ts` by itself after the rest: it needs two
+engines up at once, and beside another file's Chrome a four-core Linux runner
+could not bring up the second within the 20 s the page gives it.
 
 A temp folder comes from `cli/temp.mjs` (`makeTemp`, `tempRoot`), never from
 `os.tmpdir()`, and `cli/temp.test.ts` fails on any other. Windows can name the
