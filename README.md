@@ -52,7 +52,7 @@ The OJPlay editor can restore compatible React gameplay state during live edits.
 | `vec.ts` | `Vector2`. No `Vector3`: a 3D position is a plain `[x, y, z]` |
 | `memory.ts` | `memoryCounts`: the meshes, pictures, materials, buffers and held objects alive now with their bytes, and the heaps, from OneJS's `LiveObjects` in one call. Count, enter a level, leave it, and count again |
 | `models.ts` | `useScene`, `useModel`, `scene.mesh`, `scene.scatter`, `scene.wind`, `scene.texture`, `scene.depth`, `scene.sky`, `scene.bake`: `.glb` models, models made from arrays (with a tiled `texture`, or a `splat` of up to four textures by weights a vertex, any of them given as `{ picture, triplanar }` to be projected from the sides every so many metres rather than read at the uvs, each fingerprinted into a baked light by its pictures' names and hashes, `textureIdentity` in `asset.ts`) and scattered copies behind the panel, with a sun, shadows, lights and a sky (which glossy surfaces reflect once `scene.reflections` is `"sky"`, through `SetSkyReflect`), and the scene, and its distances, as textures a program reads. `scene.bake` bakes what is spawned `static`, every static body's actor (the world tells the scene, through `physics3d/actors.ts`) and every scattered copy, through `light/scene-bake.ts`; `scene.bake(name)` loads that light file when it was baked for the scene, and otherwise bakes, says why on the console and hands the host the file; `scene.bake(name, { bounces, samples, occlusion, detail })` and `scene.bake({ ... })` bake with options, each in the record |
-| `tex/` | `tex`: Magerie's texture nodes as code (PlaySite docs/proposals/procedural-textures.md). `nodes.ts` is the node table, each node once with Magerie's name, call shape, defaults and kernel, from which both spellings come (`blur(img, 6)` and `img.blur(6)`), and `tex.canvas` sizes the generators; `kernels.ts` is each node's maths in the shader language, in Magerie's coordinates (pixel (0, 0) top left, y down), ported from Magerie's own kernels and held to its goldens; `graph.ts` is a node as a value whose id hashes its op, size, parameters and inputs, so equal recipes draw once; `engine.ts` plans a graph into passes, fusing pointwise runs, rounds every 8-bit node as Magerie's RGBA8 store would (half and 32-bit nodes kept as drawn, a 32-bit one in a float pass read only by fetches), and draws them; `scope.ts` is what a kernel sees of its pass; `scatter.ts` is Scatter's placements, worked out on the CPU from Magerie's draws and packed into the table its kernel reads (a picture of copies, unlike `scene.scatter`'s instanced meshes); `upload.ts` uploads a table or `tex.pixels` bytes; `cache.ts` keeps what `.texture()` bakes across loads, keyed by the root's id and `TEX_KERNELS` (bump it when a kernel's pixels move), in IndexedDB on the web or files under `persistentDataPath`, least recently used past 64 MB dropped, off for a host without OneJS's `KeptTexture.Upload`. `tex.image` takes a texture (`loadTexture`'s, `model.texture`) as a picture: a `texture` source read unrounded, then `fromTexture`, which encodes an sRGB one back from linear light and premultiplies, one source node for one texture object. `.texture()` bakes into a kept texture a mesh takes, or reads it back from that cache (`{ cache: false }` skips it, `tex.cache.clear()` empties it); `.pixels()` reads the stored bytes back, `{ float: true }` as floats `tex-nodes.json` is the node table as data for Magerie's OJPlay emitter (every op, its images, kind, positional parameters, options with defaults, and outputs), written from `SPECS` by `manifest.ts` through `npm run tex-nodes`; its test fails when it is stale A node with several outputs from the start returns a record (`scatter`, `tileGrid`); one already published as a plain image that gains outputs later keeps returning the image, which carries `.image` (itself) and each new output by name (`imageFirst` in its spec), so published code keeps running, and a new output never takes the name of an image method |
+| `tex/` | `tex`: Magerie's texture nodes as code. `nodes.ts` is the node table, each node once with Magerie's name, call shape, defaults and kernel, from which both spellings come (`blur(img, 6)` and `img.blur(6)`), and `tex.canvas` sizes the generators; `kernels.ts` is each node's maths in the shader language, in Magerie's coordinates (pixel (0, 0) top left, y down), ported from Magerie's own kernels and held to its goldens; `graph.ts` is a node as a value whose id hashes its op, size, parameters and inputs, so equal recipes draw once; `engine.ts` plans a graph into passes, fusing pointwise runs, rounds every 8-bit node as Magerie's RGBA8 store would (half and 32-bit nodes kept as drawn, a 32-bit one in a float pass read only by fetches), and draws them; `scope.ts` is what a kernel sees of its pass; `scatter.ts` is Scatter's placements, worked out on the CPU from Magerie's draws and packed into the table its kernel reads (a picture of copies, unlike `scene.scatter`'s instanced meshes); `upload.ts` uploads a table or `tex.pixels` bytes; `cache.ts` keeps what `.texture()` bakes across loads, keyed by the root's id and `TEX_KERNELS` (bump it when a kernel's pixels move), in IndexedDB on the web or files under `persistentDataPath`, least recently used past 64 MB dropped, off for a host without OneJS's `KeptTexture.Upload`. `tex.image` takes a texture (`loadTexture`'s, `model.texture`) as a picture: a `texture` source read unrounded, then `fromTexture`, which encodes an sRGB one back from linear light and premultiplies, one source node for one texture object. `.texture()` bakes into a kept texture a mesh takes, or reads it back from that cache (`{ cache: false }` skips it, `tex.cache.clear()` empties it); `.pixels()` reads the stored bytes back, `{ float: true }` as floats `tex-nodes.json` is the node table as data for Magerie's OJPlay emitter (every op, its images, kind, positional parameters, options with defaults, and outputs), written from `SPECS` by `manifest.ts` through `npm run tex-nodes`; its test fails when it is stale A node with several outputs from the start returns a record (`scatter`, `tileGrid`); one already published as a plain image that gains outputs later keeps returning the image, which carries `.image` (itself) and each new output by name (`imageFirst` in its spec), so published code keeps running, and a new output never takes the name of an image method |
 | `tex-parity/` | Not shipped: the instrument holding `tex` to Magerie. `run.mjs` builds `cart/` and draws every case in headless Chrome in a real container (`--software` for SwiftShader), fused and unfused, and compares each with Magerie's golden; `goldens/` is Magerie's baselines (`SOURCE.md` says from where), `goldens/sdf` among them holding sdfShape's signed distance to one half-float step and `goldens/past-slider` Levels, Threshold and Transform past their sliders; `--chain` and `--isolate all` check a whole board node by node from a Magerie dump, each node fed Magerie's own inputs (a float32 one as floats, through `tex.pixels` with a Float32Array), `--set <name>` a set of Magerie's exported textures against their PNGs (`--buildings` is `--set buildings`; `leaves` and `atlas` also check the alpha cutout's edge, and a texture may carry its own Look), `--tex-src` draws this checkout's `src/tex` on a built container (no container build), `--sabotage` proves a broken kernel fails, `--plant warp` and `--plant sdf` that one node a little wrong fails the cases bounded by it, `--ground` the grain step, `--negative` that a wrong golden fails |
 | `color.ts` | `Color`, parsing through onejs-react's `toRGBA` |
 | `transform.ts` | onejs-react's `Transform2D`, with `point()` returning oj's `Vector2` |
@@ -106,11 +106,11 @@ Re-verify with the same tool when bumping Unity versions.
 
 ## The stage
 
-The stage is the window, in logical pixels, and `useStage()` returns its
-`{ width, height }`, re-rendering when it changes. There is no fixed logical
-size and no fit: UI Toolkit is the renderer, so a game lays itself out against
-the window and reflows, the way a page does. An `oj.json` `stage` block is no
-longer read.
+`useStage()` returns `{ width, height, pixelRatio }`. The component renders
+again when the stage changes. Width and height are the window's size in
+logical pixels. `pixelRatio` gives the number of screen pixels per logical
+pixel. A game reflows with the window like a page. The runtime ignores the
+`stage` block in `oj.json`.
 
 A game that wants a fixed board builds one in its own code: a fixed-size View
 with `scale` set to fit the window, centred.
@@ -183,12 +183,10 @@ tree. The container asks the panel once per press (`src/over-ui.ts`, through
 OneJS's `__eventAPI.listens`), so a stage-sized View around the HUD, which
 answers nothing, does not count. A game that fires on `leftButton` checks
 `!input.mouse.overUI`, and `useStick` and `usePad` leave a thumb that came down
-on UI alone. Gunyard's Invite button fired the gun before this, and the cart
-tested the button's rectangle twice to stop it. An element with the class
-`oj-world` is the game's: a stage-sized View with a drag handler of its own
-would otherwise make every press UI and leave a stick beside it dead, so the
-walk passes over it, and the first press such a View answers unmarked says so
-once.
+on UI alone. For a camera drag across the stage, use `<View passThrough>`.
+The prop adds the `oj-world` class so `overUI` skips that View's handlers.
+Buttons inside it still count as UI. Without the prop, the View's drag
+handler makes every press count as UI and the console warns once.
 
 Reading through `input` also gets touch for free, since the same code sees
 `input.touches`. A swipe is `useSwipe(onSwipe)` from `gesture.ts`: it follows
@@ -351,8 +349,8 @@ const freed = await unload(["wolves.ojbundle"])
 `pop.wav` beside `index.tsx`, or `sfx/pop.wav` in a folder of your own. Never in
 a folder called `assets/`: `assetUrl` strips a leading `assets/` (the habit a
 web developer arrives with), so the site stores such a file and never serves
-it. Images are png or jpeg, and names are case-sensitive. `ojplay run` and `oj
-test` serve `/assets/` by the same rule (`cli/assets.mjs`, a copy of the
+it. Images are png or jpeg, and names are case-sensitive. `ojplay run` and
+`ojplay test` serve `/assets/` by the same rule (`cli/assets.mjs`, a copy of the
 site's `media.ts`), warn at start about any asset no request can reach, and
 print why each refused request was refused. `fireworks` and `one-note` kept
 their sounds in `assets/` and were silent locally and live until this (#3).
@@ -504,7 +502,7 @@ The rule for the API is that a game opts out, never in. A scene with no options
 has a camera, a sun casting soft shadows, a hemisphere ambient, and models that
 cast and receive shadows. `SCENE_DEFAULTS` is that list, and each option on
 `useScene` and `spawn` turns one entry off or tunes it, named as three.js and
-Unity name them. The user page is PlaySite's `docs/3d.md`.
+Unity name them. The user page is PlaySite's `content/docs/3d.md`.
 
 A cart has one scene: a second `createScene` in the same runtime throws and
 names the fix, while a scene left behind by an earlier runtime is disposed,
@@ -626,10 +624,10 @@ project runs on its next open.
 ## 3D physics and paths
 
 `useWorld` is Rapier (the deterministic build, pinned exactly) under oj's own
-names: bodies, a character controller, queries, triggers, snapshots. The user
-page is PlaySite's `docs/physics.md`; the design and its reasoning are
-`PlaySite/docs/physics.md`. Rapier's name appears nowhere in the API, so the
-engine stays oj's to change.
+names for bodies, a character controller, queries, triggers and snapshots.
+PlaySite keeps the user guide in `content/docs/physics.md` and the design in
+`docs/physics.md`. Rapier's name appears nowhere in the API, so the engine
+stays oj's to change.
 
 The engines are WebAssembly that oj loads lazily, the first time a cart makes a
 world or a navmesh, or bakes light. `scripts/vendor-rapier.mjs`,
@@ -649,7 +647,7 @@ which every OneJS build copies to StreamingAssets as a package asset.
 Re-vendor after changing a pinned version, and tell whoever links the native
 module: the import list is its contract. `rapier.test.ts` fails when the
 vendored files and the installed package disagree, and when a new Rapier's
-`World.step` does more than the pipeline call `world.ts` makes in its place.
+`World.step` does more than the pipeline call in `src/physics/core.ts`.
 
 `vendor-recast.mjs` also patches the glue it writes: Recast's
 `NavMeshQuery.computePath` frees its Detour arrays only when it finds a path,
@@ -665,7 +663,7 @@ Things that are not obvious from the code:
 
 - **Queries see a body the frame it is made.** Rapier's query tree updates only
   in `step()`, so bodies created or teleported since are tested one by one
-  (`fresh` in `world.ts`).
+  (`fresh` in `src/physics/core.ts`).
 - **Characters move inside the step.** `walk` is a held velocity that each
   `step()` applies for exactly one step before the engine's, so a character
   covers the same ground at any frame rate.
@@ -946,7 +944,7 @@ way, and they typecheck against `oj` exactly as a published game does:
 | `space-junk` | 8.9 KB | `useDrawing` drawing a whole arcade game in one path, every frame |
 | `murmuration` | 5.1 KB | A spatial grid, and a simulation that has to stay order-independent |
 | `wayfinder` | 8.0 KB | Retained-mode elements where almost nothing changes per frame |
-| `drop-everything` | 4.5 KB | A pool that limits the 2D physics world to 90 dropped shapes |
+| `drop-everything` | 4.5 KB | A pool of 2D physics bodies capped by `SHAPES` |
 | `particle-lab` | 11.4 KB | Sliders driving a real config, printed back out to paste |
 | `solitaire` | 11.6 KB | Drag and drop, suits drawn as paths, no pointer handlers at all |
 | `big-fish` | 8.3 KB | A room, a leaderboard, and a relay you cannot trust |
@@ -974,8 +972,8 @@ short enough to read in full before the page finishes loading.
 Four of them are worth reading for a decision rather than a mechanic.
 `wayfinder` uses elements where the arcade games use a painter, because a search
 changes four squares a frame and leaves a thousand alone. `drop-everything`
-creates a body on each drop until all 90 slots are full, then reuses the
-oldest. Clear destroys the dropped bodies.
+creates a body on each drop until the pool fills, then reuses the oldest.
+Clear destroys the dropped bodies.
 `solitaire` reads the pointer through `input` in a frame loop rather than
 through React's pointer events, for the reason in the input section above, and
 gets touch for free. `big-fish` is the one to read before writing anything
@@ -1122,8 +1120,11 @@ milliseconds. The boot's `startGame` commits the new cart's first render
 inside that call (`flushSync`), so the old picture stays until the new one
 replaces it; the Play editor's Run swaps the same way. A save under `--watch`
 keeps the cart's state where the new code still fits it, and what `useKept`
-hands on (onejs-react's README says what is kept), so a local build keeps
-component names (`keepNames`). From 1.18.0 on the new build starts beside the
+hands on (onejs-react's README says what is kept). To match components by
+name on reload, `cli/run.mjs` sets `keepNames` for `ojplay run`, `test`,
+`bake` and `film`. `ojplay build` leaves it off.
+
+From 1.18.0 on the new build starts beside the
 running one, in a second frame (`host/beside.mjs`). The page around the two is
 at a port of its own, which `/` sends the browser to, and the cart stays at the
 address it has without `--watch`, so what it saved in the browser is there in
@@ -1430,9 +1431,6 @@ presses wait for frames, so a slow machine only makes a run longer). The
 first Chrome after a reboot can take half a minute to start. `ojplay` allows it
 90 s, and takes its debugging port from `DevToolsActivePort` only once the file holds both its lines, since Chrome creates the file before it writes it and an early read found it empty (`cli/chrome-start.e2e.test.ts` makes that read land every time). A CDP call that goes unanswered for 30 s fails as a hang, except a screenshot, which gets two minutes whoever asks for it, a playtest's own `Page.captureScreenshot` included: a capture waits for the page to draw and costs about eleven of the cart's frames, which on `windows-latest`'s software renderer (no GPU, a 3x phone at 0.7 fps) came to 15 to 26 s. Ctrl-C during `ojplay test` closes its browser before it exits, and a run that fails at any step, Chrome's start and the first page load included, closes it and deletes the profile it made. A caller of `launch()` or `start()` may name a `profile` folder to keep instead, for a cart store that should outlive a run: the page then opens in that profile's own context, headless too (a headless page otherwise opens off the record, where storage lives in memory), its browser is asked to quit before the kill so what the page stored reaches the disk, and nothing removes the folder. `start()` refuses one without a fixed `port`, since a page's storage belongs to its origin. `ojplay login` is login by link: the person opens the link it prints, signed in, and presses Allow, and the token (an agent login: create, edit, push and rebuild, main by fast forward only, 30 days) lands in `~/.onejs-play/token`, or `.oj/token` in the cart where home cannot be written, with git's credential helper for the site pointed at it. `--no-wait` prints the link and exits; `ojplay login --wait <code>` collects that one, and `--wait` alone collects the only one waiting. `ojplay theme add <theme>` gets one of OneJS's themes from onejs.com (`cli/theme.mjs`): its login is onejs.com's own, only gets themes, and is kept apart in `~/.onejs-play/themes.json`, or the project's `Library/OneJS/` where home cannot be written; neither login is ever sent to the other's site. It writes the package's files itself (`cli/unitypackage.mjs`), over an asset with the same GUID wherever the project keeps it, and puts the theme's source in the app's `@packs`. The package's demo code (`Demo~`) lands beside the theme, with no `.meta` files, and `--demo` copies it into the app; the last line printed names the theme's guide. In a cart the pictures go in `art/`, the source beside `index.tsx` and the guide in `.oj/themes/<theme>/`, whose `files.json` says what was put there; `--demo` in an empty folder lays out the demo as a whole cart (`cli/theme-files.mjs`), with `onejs-ui` in its package.json for the types. A file somebody changed stays, in an app or a cart. A cart takes 200 pictures and sounds, so when a theme would bring more, the items, faces and signs that neither the code nor the kit (`kitSigns` in the theme's `theme.json`) names stay out. `OJ_THEMES_SITE` or `--site` points it at another store. `OJ_TOKEN`, a token from the site's tokens page, is used instead when set, by ojplay and by git in a cart ojplay made or pushed first (`clone`, `new` once pushed, `add`): its config holds a helper that reads `OJ_TOKEN` or the login's file when git asks, never the token. `OJ_SITE`
 points every command at another origin; `OJ_HOME` moves the cache. `push` and `status` find the cart from the clone's `origin`: a `/c/<sid>.git` URL names it (and an older `/g/<sid>.git` one), and the address bar's `/@handle/name.git` is looked up in the account's own carts, so that form needs the login.
-
-`ojplay run`, including `--watch`, and `ojplay test` set `keepNames` so a
-reload can match saved state by component name. `ojplay build` leaves it off.
 
 ## Testing
 
