@@ -23,12 +23,13 @@ const CART = (n: number) => `import { Text, mount } from "oj"
 for (const from = performance.now(); performance.now() - from < ${START_MS};) { /* a start that is one piece of work */ }
 mount(<Text text="build ${n}" />)
 `
-/** What each document of the cart hears of the mouse, and when. */
-const LISTEN = `globalThis.__heard = []; document.addEventListener("pointermove", () => __heard.push(performance.timeOrigin + performance.now()), true)`
+/** Each document of the cart tells at once when it hears the mouse: one that goes away after a swap would take a list of its own with it. */
+const LISTEN = `if (location.pathname.startsWith("/cart")) document.addEventListener("pointermove", () => __heard(String(performance.timeOrigin + performance.now())), true)`
 type Message = { method?: string, sessionId?: string, params: any }
 type Place = { session?: string, contextId: number }
 let browser: any, server: any, root: string, plain: any
 let places: Place[] = []
+let heard: number[] = []
 const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms))
 async function run({ session, contextId }: Place, expression: string) {
     const { result, exceptionDetails } = await browser.send("Runtime.evaluate", { expression, contextId, returnByValue: true, awaitPromise: true, userGesture: true }, session)
@@ -68,12 +69,17 @@ beforeAll(async () => {
     const receive = browser.receive.bind(browser)
     const attach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }
     /** In place before a document runs, since new code can come up in one that was not there before it. */
-    const listen = async (session?: string) => { await browser.send("Page.enable", {}, session); await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: LISTEN }, session) }
+    const listen = async (session?: string) => {
+        await browser.send("Page.enable", {}, session)
+        await browser.send("Runtime.addBinding", { name: "__heard" }, session)
+        await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: LISTEN }, session)
+    }
     browser.receive = (message: Message) => {
         const { method, sessionId: session, params } = message
         // Every document there is, in the page's process or in one of its own.
         if (method === "Runtime.executionContextCreated") places.push({ session, contextId: params.context.id })
         else if (method === "Runtime.executionContextDestroyed") places = places.filter((p) => p.session !== session || p.contextId !== params.executionContextId)
+        else if (method === "Runtime.bindingCalled" && params.name === "__heard") heard.push(Number(params.payload))
         else if (method === "Target.detachedFromTarget") places = places.filter((p) => p.session !== params.sessionId)
         else if (method === "Target.attachedToTarget") {
             const id = params.sessionId, frame = (method: string, what = {}) => browser.send(method, what, id).catch(() => {})
@@ -105,18 +111,24 @@ it("goes on while new code starts in either frame, and the cart finds what it ke
     // A hidden Chrome hands a locked page none of the moves it is sent (0 of 259), so the page makes them itself, on
     // the thread a real mouse's moves come in on.
     await browser.eval(`setInterval(() => document.pointerLockElement?.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", movementX: 1 })), 20)`)
-    await browser.eval(`globalThis.__log = []; for (const t of ["blur","focus"]) addEventListener(t, () => __log.push([t, Math.round(performance.now()), document.activeElement?.src?.slice(-8)])); document.addEventListener("pointerlockchange", () => __log.push(["lock " + !!document.pointerLockElement, Math.round(performance.now())]))`)
-    for (const n of [2, 3, 4, 5, 6, 7, 8, 9]) {
-        await browser.eval(`__log.push(["save", Math.round(performance.now()), document.activeElement?.src?.slice(-8), document.hasFocus()])`)
+    await browser.eval(`globalThis.__log = []; const exit = Document.prototype.exitPointerLock; Document.prototype.exitPointerLock = function () { __log.push(["exit called", Math.round(performance.now()), new Error().stack]); return exit.call(this) }; for (const t of ["blur","focus"]) addEventListener(t, () => __log.push([t, Math.round(performance.now()), document.activeElement?.src?.slice(-8)])); document.addEventListener("pointerlockchange", () => __log.push(["lock " + !!document.pointerLockElement, Math.round(performance.now())]))`)
+    const many = Number(process.env.SWAPS ?? 3)
+    const bad: string[] = []
+    for (let n = 2; n < 2 + many; n++) {
         await write(n)
-        await carts("__heard.length = 0")
+        // From before the save to after the swap, both ends counted, so a mouse nobody hears any more is a gap too.
+        const now = () => browser.eval("performance.timeOrigin + performance.now()")
+        await wait(200)
+        heard = []
+        const from = await now()
         await browser.eval("__ojLocal.reload(true)")
         await wait(300)
-        const heard = Object.values(await carts("__heard")).flat().sort((a: number, b: number) => a - b) as number[]
-        const longest = Math.max(...heard.slice(1).map((t, i) => t - heard[i]!))
+        const at = [from, ...heard, await now()].sort((a, b) => a - b)
+        const longest = Math.max(...at.slice(1).map((t, i) => t - at[i]!))
         console.log(`the mouse: build ${n}, ${heard.length} moves heard, longest gap ${Math.round(longest)} ms`)
-        const on = await browser.eval("document.pointerLockElement !== null")
-        console.log(`LOCK ${on} ` + JSON.stringify(await browser.eval("__log.splice(0)")))
-        if (!on) { await carts(`location.search === "${n % 2 ? "" : "?apart"}" && document.querySelector("canvas").requestPointerLock()`); await wait(1500); console.log("again", await browser.eval("document.pointerLockElement !== null")) }
+        const on = await browser.eval("document.pointerLockElement !== null"), log = JSON.stringify(await browser.eval("__log.splice(0)"))
+        if (longest > MOST_MS) bad.push(`build ${n} ${longest}`)
+        if (!on) { bad.push(`build ${n} lock lost`); console.log("LOST " + log); await carts(`document.querySelector("canvas").requestPointerLock()`); await wait(1500); console.log("again", await browser.eval("document.pointerLockElement !== null")) }
     }
-}, 240_000)
+    expect(bad).toEqual([])
+}, 900_000)

@@ -116,6 +116,8 @@ jobs:
       - run: npm ci
 
       - run: npx vitest run cli/watch-mouse.e2e.test.ts
+        env: { SWAPS: "40" }
+        timeout-minutes: 15
       - name: red on main's page
         if: always()
         shell: bash
