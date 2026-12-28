@@ -67,13 +67,13 @@ async function middle(game) {
         g.drawImage(img, 0, 0)
         return JSON.stringify([img.width, img.height, ...g.getImageData(img.width >> 1, img.height >> 1, 1, 1).data.slice(0, 3)])
     })()`))
-    // A page that kept oj test's size would pass, slowly: the size is part of what this run claims.
+    // A page that kept ojplay test's size would pass, slowly: the size is part of what this run claims.
     if (width !== PAGE.width || height !== PAGE.height) throw new Error(`the page is ${width} by ${height}, not the ${PAGE.width} by ${PAGE.height} this run asked for`)
     return pixel
 }
 
 // The page this reads its one pixel from. Drawn in software, the run's length is the pixels
-// drawn: 32 readings at oj test's 960 by 540 took 156 s on ubuntu-latest and ran past the
+// drawn: 32 readings at ojplay test's 960 by 540 took 156 s on ubuntu-latest and ran past the
 // sweep's 180 s on windows-latest (10 Nov 2026), and 69 s on a 16-core PC, where this size
 // takes 27 s and reads the same pixels to within a level.
 const PAGE = { width: 240, height: 135 }

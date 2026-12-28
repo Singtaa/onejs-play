@@ -14,7 +14,7 @@ import { makeTemp } from "./temp.mjs"
  * `ojplay add`, `update` and `remove` (PlaySite docs/carts.md §3, step 5)
  * against a stand-in for the site's three routes: the pin, a kept build, and
  * one of its files. The stand-in answers the way PlaySite's do, which its own
- * tests hold (src/used-carts.test.ts, "a kept build, for oj add").
+ * tests cover in src/used-carts.test.ts (the kept build for `ojplay add`).
  */
 
 interface Build { files: Record<string, string>, assets?: Record<string, Uint8Array>, builtAt?: number }

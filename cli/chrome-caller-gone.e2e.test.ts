@@ -12,7 +12,7 @@ import { tempRoot } from "./temp.mjs"
  * then KILL, and its headless Chrome ran on orphaned for 28 minutes at 1.4
  * cores: it leads its own process group, so neither signal reached it, and
  * a killed Node runs no exit handler. A caller here is killed the same ways,
- * a library caller and `oj test` both, and its browser must be gone within
+ * a library caller and `ojplay test` both, and its browser must be gone within
  * seconds, profile and all, with no next launch to sweep it.
  *
  * Needs Chrome. Mac and Linux: Windows has no process groups to escape.

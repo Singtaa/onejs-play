@@ -3,7 +3,7 @@ import { Game } from "./run.mjs"
 
 /*
  * Game.ready() against a page whose start is slowed on purpose (Tachi
- * 8ea9618e). Under load an `oj test` now and then gave up at a fixed 60 s
+ * 8ea9618e). Under load an `ojplay test` now and then gave up at a fixed 60 s
  * with "the cart did not start within 60s" and nothing else, while every
  * other start of the same cart took seconds: about 2 in 140 runs on 9 Dec,
  * at load 14 to 60. A start that is still moving is waited for; one that has

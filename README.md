@@ -23,10 +23,9 @@ The OJPlay editor can restore compatible React gameplay state during live edits.
 
 | Module | Contents |
 |---|---|
-| `index.ts` | The game-facing surface, aliased to `oj` |
+| `index.ts` | The game-facing surface, aliased to `oj`. It re-exports `useFrame` from `onejs-react` |
 | `link.tsx` | `Link` opens an OJPlay cart. With only `file`, it opens a source file in the current editor when the host supports it. |
 | `mount.ts` | `mount()`, `useStage()` and `useLateFrame()`, the late phase of the frame clock |
-| `frame.ts` | `useFrame`, the per-frame clock a game runs on |
 | `gesture.ts` | `useSwipe`, read off `input` once per frame |
 | `stick.tsx` | `useStick`, `usePad`, `<Stick>`, `<Pad>`: thumb controls for phones, read off `input.touches` |
 | `cart-sheets.ts` | A cart's style sheets, named apart from the container's own (onejs-ui's) and the only ones cleared after it |
@@ -73,12 +72,12 @@ The OJPlay editor can restore compatible React gameplay state during live edits.
 | `standalone.ts` | Starting a runtime outside a container, which is what eject needs |
 | `hostinput.ts` | Outside a container: the real InputBridge with pointer reads converted to stage pixels; the lock is Unity's Cursor, through onejs-unity |
 
-Beside `src/`, two folders that are not the runtime:
+Three folders beside `src/` build, run and host carts.
 
 | Folder | Contents |
 |---|---|
 | `build/` | `game.mjs`, the one builder every game is built with (the site on publish and on Run, `ojplay build`, the shipped-games script), and `externals.json`, the modules the container provides. A cart's `.module.uss` is named, and its classes hashed, by its whole path in the cart. The esbuild instance is a parameter, wasm in the Worker and native here. `show-sites.mjs` tags each call to oj's `show` with its line, for the site's builds only. |
-| `cli/` | The `oj` command line, the package's `bin`. |
+| `cli/` | The `ojplay` command line, the package's `bin`. |
 | `host/` | `boot.mjs`, the script that boots the container and hands it a game, inlined by the site's sandbox document and by the page `ojplay run` serves. One copy of the contract with `__ojPlay.load`; the two documents differ only in where the runtime is, how the bundle arrives and whom they tell. It also gives a gamepad to the document that has the focus and to no other (`gamepadsFollowFocus`): a browser shows every page the same pad, so a cart in one tab played on while somebody typed or played in another. `beside.mjs` is the page that holds a running cart and a second container for its new code, with the bar over them, and what each of the two frames runs; the site's editor and `ojplay run --watch` both serve it, from an origin other than the cart's, so the page has a thread of its own and the mouse it holds for a cart never waits for new code. Only the shown frame is in the Tab order, and a swap hands over the keys only if the cart still has them when the new one is ready. The second frame makes the running cart's shaders and pipelines ahead of time (`prepare`, the container's `__ojPrewarm`), and the page plays the bar and the change once unseen as soon as it can: the browser makes pipelines of its own for both, and either would stop the picture at the first change. |
 
 Everything above the `container.ts` line is reachable from a game. Everything
@@ -658,9 +657,9 @@ so every path not found (an end off the floor) kept one for good, and a
 long-running world ran out of memory. The patch frees them on every return.
 Each of its edits must match the method exactly once, so a release that
 changes `computePath` stops the script; drop the patch once upstream frees
-them itself. oj's own `path` no longer calls `computePath` (`wayOn` in
-`nav.ts` takes its steps), so the patch now guards only code that calls the
-glue directly. `nav.test.ts` counts the bindings' arrays across failed paths.
+them itself. oj's `path` uses `NavScratch.way` in `nav.ts`, so the patch
+guards only direct calls to `computePath`. `nav.test.ts` counts the bindings'
+arrays across failed paths.
 
 Things that are not obvious from the code:
 
@@ -753,7 +752,7 @@ Things that are not obvious from the code:
   `navNodes` sizes each query's pool from the nav's polygons (one node a solo
   polygon, four a tiled one, from 2,048 to Detour's most, 65,535, about 35
   bytes a node), the tiled nav growing its query as tiles are built, and
-  `wayOn` asks again with room for every node when a corridor is longer than
+  `NavScratch.way` asks again with room for every node when a corridor exceeds
   1,024 polygons (`__tests__/node-pool.test.ts`). A goal that cannot be
   reached now costs a search of all the floor its start reaches.
 - **Recast's `detailSampleDist` is in cells.** Below about 0.9 the build reads
@@ -947,7 +946,7 @@ way, and they typecheck against `oj` exactly as a published game does:
 | `space-junk` | 8.9 KB | `useDrawing` drawing a whole arcade game in one path, every frame |
 | `murmuration` | 5.1 KB | A spatial grid, and a simulation that has to stay order-independent |
 | `wayfinder` | 8.0 KB | Retained-mode elements where almost nothing changes per frame |
-| `drop-everything` | 4.5 KB | The physics world, and a pool because bodies cannot be added |
+| `drop-everything` | 4.5 KB | A pool that limits the 2D physics world to 90 dropped shapes |
 | `particle-lab` | 11.4 KB | Sliders driving a real config, printed back out to paste |
 | `solitaire` | 11.6 KB | Drag and drop, suits drawn as paths, no pointer handlers at all |
 | `big-fish` | 8.3 KB | A room, a leaderboard, and a relay you cannot trust |
@@ -975,8 +974,9 @@ short enough to read in full before the page finishes loading.
 Four of them are worth reading for a decision rather than a mechanic.
 `wayfinder` uses elements where the arcade games use a painter, because a search
 changes four squares a frame and leaves a thousand alone. `drop-everything`
-creates every body it will ever have up front, because a physics world cannot
-grow. `solitaire` reads the pointer through `input` in a frame loop rather than
+creates a body on each drop until all 90 slots are full, then reuses the
+oldest. Clear destroys the dropped bodies.
+`solitaire` reads the pointer through `input` in a frame loop rather than
 through React's pointer events, for the reason in the input section above, and
 gets touch for free. `big-fish` is the one to read before writing anything
 multiplayer.
@@ -1150,7 +1150,7 @@ Every run then says what drawing cost, from Chrome's own list: `chrome's CPU
 over its 9.8 s at 12.4 frames a second: GPU 11.2 s (1.14 cores), ...`. In
 software drawing (headless without `--gpu`) the GPU process's CPU follows the
 frames it draws, about 0.2 cores per frame a second on a Mac's SwiftShader,
-and it draws as fast as it can, so `oj test` puts it below normal priority
+and it draws as fast as it can, so `ojplay test` puts it below normal priority
 (`drawing below normal priority` after the renderer line): Chrome raises its
 GPU threads on Windows, and there the drawing held windows-latest's timers up
 to 12.4 s late. The e2e sweep prints the line for every run,
@@ -1263,7 +1263,7 @@ worst law was 0.95 levels off on WebGPU and on WebGL 2 alike. It names runtime
 passing set of pixels, an unfogged splat, an unfogged triplanar layer, no fog at
 all, an exp2 drawn as no fog, a GroundLit height fog drawn at one density, and
 a page of the wrong size. The playtest sets its own page to 240 by 135, since
-a run drawn in software is as long as the pixels it draws: at `oj test`'s 960
+a run drawn in software is as long as the pixels it draws: at `ojplay test`'s 960
 by 540 its 32 readings took 156 s on ubuntu-latest and ran past the sweep's
 180 s on windows-latest, and a quarter the width reads the same pixels to
 within a level in 27 s where the full size took 69.
@@ -1427,13 +1427,12 @@ newer, and say so when started on older Node. The package declares no
 so run one per four cores, and one at a time on Windows, where two at once
 ran past a 12 minute cap and four starved a four-core machine outright (key
 presses wait for frames, so a slow machine only makes a run longer). The
-first Chrome after a reboot can take half a minute to start; `oj` allows it
+first Chrome after a reboot can take half a minute to start. `ojplay` allows it
 90 s, and takes its debugging port from `DevToolsActivePort` only once the file holds both its lines, since Chrome creates the file before it writes it and an early read found it empty (`cli/chrome-start.e2e.test.ts` makes that read land every time). A CDP call that goes unanswered for 30 s fails as a hang, except a screenshot, which gets two minutes whoever asks for it, a playtest's own `Page.captureScreenshot` included: a capture waits for the page to draw and costs about eleven of the cart's frames, which on `windows-latest`'s software renderer (no GPU, a 3x phone at 0.7 fps) came to 15 to 26 s. Ctrl-C during `ojplay test` closes its browser before it exits, and a run that fails at any step, Chrome's start and the first page load included, closes it and deletes the profile it made. A caller of `launch()` or `start()` may name a `profile` folder to keep instead, for a cart store that should outlive a run: the page then opens in that profile's own context, headless too (a headless page otherwise opens off the record, where storage lives in memory), its browser is asked to quit before the kill so what the page stored reaches the disk, and nothing removes the folder. `start()` refuses one without a fixed `port`, since a page's storage belongs to its origin. `ojplay login` is login by link: the person opens the link it prints, signed in, and presses Allow, and the token (an agent login: create, edit, push and rebuild, main by fast forward only, 30 days) lands in `~/.onejs-play/token`, or `.oj/token` in the cart where home cannot be written, with git's credential helper for the site pointed at it. `--no-wait` prints the link and exits; `ojplay login --wait <code>` collects that one, and `--wait` alone collects the only one waiting. `ojplay theme add <theme>` gets one of OneJS's themes from onejs.com (`cli/theme.mjs`): its login is onejs.com's own, only gets themes, and is kept apart in `~/.onejs-play/themes.json`, or the project's `Library/OneJS/` where home cannot be written; neither login is ever sent to the other's site. It writes the package's files itself (`cli/unitypackage.mjs`), over an asset with the same GUID wherever the project keeps it, and puts the theme's source in the app's `@packs`. The package's demo code (`Demo~`) lands beside the theme, with no `.meta` files, and `--demo` copies it into the app; the last line printed names the theme's guide. In a cart the pictures go in `art/`, the source beside `index.tsx` and the guide in `.oj/themes/<theme>/`, whose `files.json` says what was put there; `--demo` in an empty folder lays out the demo as a whole cart (`cli/theme-files.mjs`), with `onejs-ui` in its package.json for the types. A file somebody changed stays, in an app or a cart. A cart takes 200 pictures and sounds, so when a theme would bring more, the items, faces and signs that neither the code nor the kit (`kitSigns` in the theme's `theme.json`) names stay out. `OJ_THEMES_SITE` or `--site` points it at another store. `OJ_TOKEN`, a token from the site's tokens page, is used instead when set, by ojplay and by git in a cart ojplay made or pushed first (`clone`, `new` once pushed, `add`): its config holds a helper that reads `OJ_TOKEN` or the login's file when git asks, never the token. `OJ_SITE`
 points every command at another origin; `OJ_HOME` moves the cache. `push` and `status` find the cart from the clone's `origin`: a `/c/<sid>.git` URL names it (and an older `/g/<sid>.git` one), and the address bar's `/@handle/name.git` is looked up in the account's own carts, so that form needs the login.
 
-The shared builder has an opt-in `keepNames` option for hosts that match
-React component names across preview builds. The command line uses its
-ordinary minified output.
+`ojplay run`, including `--watch`, and `ojplay test` set `keepNames` so a
+reload can match saved state by component name. `ojplay build` leaves it off.
 
 ## Testing
 
@@ -1480,7 +1479,7 @@ once the line is live it runs again with nothing to change. A sweep in which
 every cart waited fails, since it compared nothing.
 
 `pre-setup.ts` installs a permissive `CS` stub, because onejs-react's
-`components.tsx` calls `useExtensions(CS.UnityEngine.ImageConversion)` at module
+`image-cache.ts` calls `useExtensions(CS.UnityEngine.ImageConversion)` at module
 scope. The real container has QuickJSBootstrap installed long before a game
 bundle is evaluated, which is also a constraint on the host's `setCode` hot
 swap: the bootstrap globals have to survive the soft reset, not just the initial
@@ -1519,6 +1518,5 @@ neither warns once rather than staying silently up.
 - Axis smoothing, as an option on the axis binding rather than a second method.
 - `oj.storage`. `oj.audio`, `assetUrl`, `useFrame` and the `oj` namespace object
   were on this list and are all shipped.
-- Names on peers. A room reports numbers, and a game that wants "Sam" has to
-  invent its own naming. Held back because a name people choose is a moderation
-  surface, not because it is hard.
+- Names players choose in a cart would need moderation. The room already
+  supplies a handle or a guest name through `room.name` and `room.nameOf(id)`.

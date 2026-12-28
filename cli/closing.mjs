@@ -90,7 +90,7 @@ export class Closing {
     }
 }
 
-/** The line of `oj test`'s output that says its close hung, or null. What the sweep fails a run on. */
+/** The line of `ojplay test`'s output that says its close hung, or null. What the sweep fails a run on. */
 export function closingHung(output) {
     return output.split("\n").find((line) => line.includes(`[ojplay] ${HUNG}`))?.trim() ?? null
 }

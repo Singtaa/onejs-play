@@ -2,7 +2,7 @@
  * Bundling a game from a tree of files, with no filesystem.
  *
  * One builder for every place a game is built: the Worker on publish and on
- * Run, the `oj` command line on a developer's machine, and the script that
+ * Run, the `ojplay` command line on a developer's machine, and the script that
  * compiles the shipped games. They differ only in which esbuild they hand in
  * (the browser build of esbuild-wasm in the Worker, the native binary in
  * Node), so the esbuild instance is a parameter and nothing here touches a

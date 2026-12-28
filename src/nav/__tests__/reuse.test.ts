@@ -1,6 +1,5 @@
-// A nav's queries reuse the wasm objects Detour writes its answers into (Tachi 0e3008cd, after PrimoEden Win 004 timed
-// them at a third of findNearestPoly and wayOn): made once per nav, freed by its dispose. Each answer is copied out
-// before it is returned, so one held from the last query is never the next one's.
+// Making and freeing Detour's wasm objects took a third of the time in findNearestPoly and path searches.
+// Each nav reuses them until dispose. NavScratch.way copies out its answer so the next query cannot change it.
 import fs from "node:fs"
 import path from "node:path"
 import { setWasmModule } from "../../wasm"
