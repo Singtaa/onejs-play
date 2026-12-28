@@ -19,28 +19,28 @@ import { makeTemp } from "./temp.mjs"
  */
 const START_MS = 1000
 const MOST_MS = 400
-const CART = (n: number) => `import { Text, input, mount } from "oj"
-const g = globalThis as any
+const CART = (n: number) => `import { Text, mount } from "oj"
 for (const from = performance.now(); performance.now() - from < ${START_MS};) { /* a start that is one piece of work */ }
-if (!g.__heardMouse) { g.__heardMouse = []; g.document.addEventListener("pointermove", () => g.__heardMouse.push(performance.timeOrigin + performance.now()), true) }
-input.mouse.lock()
 mount(<Text text="build ${n}" />)
 `
-type Message = { method?: string, params: { sessionId: string } }
+/** What each document of the cart hears of the mouse, and when. */
+const LISTEN = `if (!globalThis.__heard) { globalThis.__heard = []; document.addEventListener("pointermove", () => __heard.push(performance.timeOrigin + performance.now()), true) }; __heard.length = 0`
+type Message = { method?: string, sessionId?: string, params: any }
+type Place = { session?: string, contextId: number }
 let browser: any, server: any, root: string, plain: any
-const sessions: string[] = []
+let places: Place[] = []
 const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms))
-async function run(session: string, expression: string) {
-    const { result, exceptionDetails } = await browser.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, session)
+async function run({ session, contextId }: Place, expression: string) {
+    const { result, exceptionDetails } = await browser.send("Runtime.evaluate", { expression, contextId, returnByValue: true, awaitPromise: true, userGesture: true }, session)
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
     return result.value
 }
 /** What each of the cart's documents says to an expression, by address. */
 async function carts(expression: string): Promise<Record<string, any>> {
     const said: Record<string, any> = {}
-    for (const id of sessions) {
-        const address = await run(id, "location.pathname + location.search").catch(() => "")
-        if (address.startsWith("/cart")) said[address] = await run(id, expression)
+    for (const place of [...places]) {
+        const address = await run(place, "location.pathname + location.search").catch(() => "")
+        if (address.startsWith("/cart")) said[address] = await run(place, expression)
     }
     return said
 }
@@ -68,9 +68,16 @@ beforeAll(async () => {
     const receive = browser.receive.bind(browser)
     const attach = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }
     browser.receive = (message: Message) => {
-        if (message.method !== "Target.attachedToTarget") return receive(message)
-        sessions.push(message.params.sessionId)
-        browser.send("Target.setAutoAttach", attach, message.params.sessionId).catch(() => {})
+        const { method, sessionId: session, params } = message
+        // Every document there is, in the page's process or in one of its own.
+        if (method === "Runtime.executionContextCreated") places.push({ session, contextId: params.context.id })
+        else if (method === "Runtime.executionContextDestroyed") places = places.filter((p) => p.session !== session || p.contextId !== params.executionContextId)
+        else if (method === "Target.detachedFromTarget") places = places.filter((p) => p.session !== params.sessionId)
+        else if (method === "Target.attachedToTarget") {
+            browser.send("Runtime.enable", {}, params.sessionId).catch(() => {})
+            browser.send("Target.setAutoAttach", attach, params.sessionId).catch(() => {})
+        }
+        return receive(message)
     }
     await browser.send("Target.setAutoAttach", attach)
     await browser.navigate(server.url)
@@ -87,14 +94,16 @@ it("goes on while new code starts in either frame, and the cart finds what it ke
     expect(await carts("localStorage.getItem('best')")).toEqual({ "/cart": "42", "/cart?apart": "42" })
     let x = 200
     const move = () => browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 200 + (x++ % 400), y: 200 })
+    // The cart on screen asks for the mouse after a press, as input.mouse.lock() does; a machine with no mouse skips that call.
+    for (const type of ["mousePressed", "mouseReleased"]) await browser.send("Input.dispatchMouseEvent", { type, x: 480, y: 270, button: "left", clickCount: 1 })
+    await carts(`location.search === "" && document.querySelector("canvas").requestPointerLock()`)
     for (const from = Date.now(); !await browser.eval("document.pointerLockElement !== null");) {
-        expect(Date.now() - from, "the cart never got the mouse").toBeLessThan(30_000)
-        for (const type of ["mousePressed", "mouseReleased"]) await browser.send("Input.dispatchMouseEvent", { type, x: 480, y: 270, button: "left", clickCount: 1 })
-        await wait(300)
+        expect(Date.now() - from, "the cart never got the mouse").toBeLessThan(10_000)
+        await wait(100)
     }
     for (const n of [2, 3, 4]) {
         await write(n)
-        await carts("globalThis.__heardMouse && (__heardMouse.length = 0)")
+        await carts(LISTEN)
         let over = false
         const swap = browser.eval("__ojLocal.reload(true)").finally(() => { over = true })
         // Not waited for: a page that stands still answers a move late, and the next ones must be on their way.
@@ -103,7 +112,7 @@ it("goes on while new code starts in either frame, and the cart finds what it ke
         await swap
         await Promise.all(sent)
         await wait(300)
-        const heard = Object.values(await carts("globalThis.__heardMouse || []")).flat().sort((a: number, b: number) => a - b) as number[]
+        const heard = Object.values(await carts("globalThis.__heard || []")).flat().sort((a: number, b: number) => a - b) as number[]
         const longest = Math.max(...heard.slice(1).map((t, i) => t - heard[i]!))
         console.log(`the mouse: build ${n}, ${sent.length} moves sent, ${heard.length} heard, longest gap ${Math.round(longest)} ms`)
         expect(heard.length, "the mouse reached no cart").toBeGreaterThan(10)
