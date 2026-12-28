@@ -155,6 +155,52 @@ function load(src) {
     document.documentElement.addEventListener("pointerleave", takeBack)
 })()
 
+/*
+ * A gamepad plays the page that has the focus.
+ *
+ * The browser shows every page on the screen the same gamepads, focused or
+ * not, so a cart went on playing while its player typed a comment beside it,
+ * and two carts side by side both played. Both readers ask here, Unity for its
+ * UI's focus and oj for input.gamepad, so both are answered here: without the
+ * focus a gamepad is still there, with nothing pressed and its sticks at rest,
+ * since one that vanished would read as pulled out. A button that is down when
+ * the focus comes back counts once it has been let go: its press was for
+ * something else. A pointer over the page lends Unity the focus above, never this.
+ *
+ * Asked of the prototype each time, so a test's own gamepad there is heard.
+ */
+;(function gamepadsFollowFocus() {
+    if (typeof Navigator !== "function" || typeof Navigator.prototype.getGamepads !== "function") return
+    const all = () => Navigator.prototype.getGamepads.call(navigator)
+    const UP = Object.freeze({ pressed: false, touched: false, value: 0 })
+    /* A gamepad as the browser gives it, but for these three. */
+    const but = (pad, axes, buttons, vibrationActuator) => ({
+        id: pad.id, index: pad.index, connected: pad.connected, mapping: pad.mapping, timestamp: pad.timestamp, axes, buttons, vibrationActuator,
+    })
+    let away = false
+    /* "pad/button" for each that was down when the focus came back. */
+    let waiting = new Set()
+    navigator.getGamepads = () => {
+        const pads = Array.from(all())
+        if (!document.hasFocus()) {
+            away = true
+            return pads.map((pad) => pad && but(pad, pad.axes.map(() => 0), pad.buttons.map(() => UP), null))
+        }
+        const down = new Set(pads.flatMap((pad) => pad ? pad.buttons.flatMap((b, i) => b.pressed ? [pad.index + "/" + i] : []) : []))
+        waiting = away ? down : new Set([...waiting].filter((key) => down.has(key)))
+        away = false
+        if (waiting.size === 0) return pads
+        return pads.map((pad) => pad && but(pad, pad.axes, pad.buttons.map((b, i) => waiting.has(pad.index + "/" + i) ? UP : b), pad.vibrationActuator))
+    }
+    // A page off the screen asks for nothing until it is back, and a rumble would shake on without it.
+    addEventListener("blur", () => {
+        away = true
+        let pads = []
+        try { pads = Array.from(all()) } catch { /* a page that may not ask */ }
+        for (const pad of pads) { try { pad?.vibrationActuator?.reset?.()?.catch?.(() => {}) } catch { /* one that cannot shake */ } }
+    })
+})()
+
 ${bundle}
 ${report}
 ${light}
