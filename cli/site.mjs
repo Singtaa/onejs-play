@@ -6,7 +6,7 @@ import { spawn, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { home } from "./local.mjs"
-import { COMMAND } from "../build/command.mjs"
+import { ANYWHERE, COMMAND } from "../build/command.mjs"
 import { Hung, bounded } from "./closing.mjs"
 
 export const DEFAULT_SITE = "https://play.onejs.com"
@@ -298,6 +298,23 @@ export async function version() {
 }
 
 /**
+ * The helper line git runs for the site's origin. The account name is
+ * ignored by the site; the password is OJ_TOKEN when the environment has
+ * it, else the first of `files` that holds a token, the order tokenOf reads
+ * them in, so git and ojplay always present the same one. The line holds no
+ * secret itself. Single quotes around each path, with any in it escaped,
+ * since git runs it through sh.
+ */
+export function helperFor(files = []) {
+    const quote = (text) => `'${text.replace(/'/g, `'\\''`)}'`
+    const quoted = [files].flat().map((file) => quote(file.split(path.sep).join("/")))
+    const read = quoted.length ? `for p in ${quoted.join(" ")}; do [ -n "$t" ] || t="$(cat "$p" 2>/dev/null)"; done; ` : ""
+    const none = `no token for ${siteOrigin()}: run ${ANYWHERE} login, or set OJ_TOKEN`
+    return `!f() { test "$1" = get || return 0; t="$OJ_TOKEN"; ${read}`
+        + `if [ -n "$t" ]; then echo username=oj; printf 'password=%s\\n' "$t"; else echo ${quote(none)} >&2; fi; }; f`
+}
+
+/**
  * The git options that supply the token through a one-shot credential helper.
  *
  * `-c credential.helper=...` APPENDS to the helpers git already has, and the
@@ -308,8 +325,12 @@ export async function version() {
  * so it goes first. Measured with GIT_TRACE on `git credential fill`: without
  * the reset osxkeychain ran, with it only ours did.
  */
-export function credentialArgs(bearer) {
-    return ["-c", "credential.helper=", "-c", `credential.helper=!f() { echo username=oj; echo password=${bearer}; }; f`]
+export function gitCredentials(bearer) {
+    if (!bearer) return { args: [], env: process.env }
+    return {
+        args: ["-c", "credential.helper=", "-c", `credential.helper=${helperFor()}`],
+        env: { ...process.env, OJ_TOKEN: bearer },
+    }
 }
 
 /**
@@ -325,9 +346,9 @@ export function credentialArgs(bearer) {
  * loop running, the pool drops it itself (new.test.ts).
  */
 export function git(args, { cwd, bearer } = {}) {
-    const helper = bearer ? credentialArgs(bearer) : []
+    const { args: helper, env } = gitCredentials(bearer)
     return new Promise((resolve) => {
-        const child = spawn("git", [...helper, ...args], { cwd, stdio: "inherit" })
+        const child = spawn("git", [...helper, ...args], { cwd, env, stdio: "inherit" })
         child.on("error", () => resolve(1))
         child.on("close", (code) => resolve(code ?? 1))
     })

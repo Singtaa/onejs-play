@@ -22,8 +22,10 @@ import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { home } from "./local.mjs"
 import { ignoreLocally } from "./init.mjs"
-import { git, mine, siteOrigin, storedToken, tokenPaths } from "./site.mjs"
-import { ANYWHERE, COMMAND } from "../build/command.mjs"
+import { git, helperFor, mine, siteOrigin, storedToken, tokenPaths } from "./site.mjs"
+import { COMMAND } from "../build/command.mjs"
+
+export { helperFor }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -80,21 +82,6 @@ function store(root, token) {
 }
 
 /**
- * The helper line git runs for the site's origin. The account name is
- * ignored by the site; the password is OJ_TOKEN when the environment has
- * it, else the first of `files` that holds a token, the order tokenOf reads
- * them in, so git and ojplay always present the same one. The line holds no
- * secret itself. Single quotes around each path, with any in it escaped,
- * since git runs it through sh.
- */
-export function helperFor(files) {
-    const quoted = [files].flat().map((file) => `'${file.split(path.sep).join("/").replace(/'/g, `'\\''`)}'`)
-    const none = `no token for ${siteOrigin()}: run ${ANYWHERE} login, or set OJ_TOKEN`
-    return `!f() { test "$1" = get || return 0; t="$OJ_TOKEN"; for p in ${quoted.join(" ")}; do [ -n "$t" ] || t="$(cat "$p" 2>/dev/null)"; done; `
-        + `if [ -n "$t" ]; then echo username=oj; printf 'password=%s\\n' "$t"; else echo "${none}" >&2; fi; }; f`
-}
-
-/**
  * Clones a cart and leaves the clone able to pull and push by itself: its
  * own config gets helperFor for the site's origin, reading OJ_TOKEN or this
  * machine's login whenever git asks. A clone made with OJ_TOKEN alone could
@@ -134,7 +121,7 @@ export function pointAtLogin(dir) {
 /**
  * Makes git use `file` for the site's origin. The empty helper first resets
  * the list, so a keychain helper holding an old password cannot answer
- * before ours (the reason credentialArgs in site.mjs does the same). Global
+ * before ours (the reason gitCredentials in site.mjs does the same). Global
  * config when it can be written, else this clone's, else the line to run.
  */
 function configureGit(root, file) {

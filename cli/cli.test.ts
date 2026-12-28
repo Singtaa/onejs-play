@@ -4,7 +4,7 @@ import path from "node:path"
 import * as esbuild from "esbuild"
 import { buildGame, formatBuildErrors, normalize } from "../build/game.mjs"
 import { build, entryOf, manifestOf, readTree } from "./game.mjs"
-import { addressFromRemote, cloneSource, sidFromRemote, sidOf, siteOrigin, folderFor, credentialArgs } from "./site.mjs"
+import { addressFromRemote, cloneSource, sidFromRemote, sidOf, siteOrigin, folderFor, gitCredentials, tokenOf } from "./site.mjs"
 import { chromeArgs, keyOf, keyEvent, launch } from "./chrome.mjs"
 import { RUNTIME_FILES, runtimeDir } from "./local.mjs"
 import { init } from "./init.mjs"
@@ -268,10 +268,36 @@ describe("the site from a terminal", () => {
         })
     })
 
-    it("resets the credential helpers before adding its own, so a stored one cannot run first", () => {
-        const args = credentialArgs("tok")
-        expect(args.slice(0, 2)).toEqual(["-c", "credential.helper="])
-        expect(args[3]).toMatch(/^credential\.helper=!f\(\) \{ echo username=oj; echo password=tok; \}; f$/)
+    it("keeps the login out of git arguments", () => {
+        const bearer = "sample login $value %s"
+        const { args } = gitCredentials(bearer)
+        expect(args.join(" ")).not.toContain(bearer)
+    })
+
+    it.each(["OJ_TOKEN", "saved login"])("uses %s ahead of a saved git credential for the site", (source) => {
+        const override = source === "OJ_TOKEN" ? "env $value %s" : undefined
+        const login = "saved $value %s"
+        vi.stubEnv("OJ_TOKEN", override)
+        const read = vi.spyOn(fs, "readFileSync").mockReturnValue(login)
+        let bearer
+        try {
+            bearer = tokenOf()
+        } finally {
+            read.mockRestore()
+            vi.unstubAllEnvs()
+        }
+        const { args, env } = gitCredentials(bearer)
+        const saved = `credential.https://site.test.helper=!f() { echo username=old; echo "password=$OLD_LOGIN"; }; f`
+        const result = spawnSync("git", ["-c", saved, ...args, "credential", "fill"], {
+            input: "url=https://site.test\n\n", encoding: "utf8",
+            env: { ...env, OLD_LOGIN: "old", GIT_TERMINAL_PROMPT: "0" },
+        })
+        expect(result.status).toBe(0)
+        expect(result.stdout.split(/\r?\n/)).toContain(`password=${override ?? login}`)
+    })
+
+    it("leaves git's helpers alone without a login", () => {
+        expect(gitCredentials(null).args).toEqual([])
     })
 
     // The H agent was handed the cart's page, play.onejs.com/@handle/name,
