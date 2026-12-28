@@ -101,7 +101,10 @@ it("goes on while new code starts in either frame, and the cart finds what it ke
         await wait(500)
     }
     await wait(3000)
-    expect(await carts("localStorage.getItem('best')")).toEqual({ "/cart": "42", "/cart?apart": "42" })
+    // A frame that is busy with its start may not answer in time the first time it is asked.
+    let kept: Record<string, any> = {}
+    for (const from = Date.now(); Object.keys(kept).length < 2 && Date.now() - from < 60_000;) kept = { ...kept, ...await carts("localStorage.getItem('best')") }
+    expect(kept).toEqual({ "/cart": "42", "/cart?apart": "42" })
     // The cart on screen asks for the mouse after a press, as input.mouse.lock() does; a machine with no mouse skips that call.
     for (const type of ["mousePressed", "mouseReleased"]) await browser.send("Input.dispatchMouseEvent", { type, x: 480, y: 270, button: "left", clickCount: 1 })
     await carts(`location.search === "" && document.querySelector("canvas").requestPointerLock()`)
