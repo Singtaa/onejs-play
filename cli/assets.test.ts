@@ -6,7 +6,7 @@ import { serve } from "./local.mjs"
 import { makeTemp } from "./temp.mjs"
 
 /**
- * The site's asset rule, as `oj run` applies it (#3). The name cases are the
+ * The site's asset rule, as `ojplay run` applies it (#3). The name cases are the
  * site's own (PlaySite/src/media.ts): what a push stores and the origin
  * serves, so a cart that loads a sound here loads it live.
  */

@@ -11,5 +11,5 @@ export interface ContainerBootOptions {
     light?: string
 }
 
-/** The boot script both the sandbox document and `oj run` inline. */
+/** The boot script both the sandbox document and `ojplay run` inline. */
 export function containerBoot(options: ContainerBootOptions): string

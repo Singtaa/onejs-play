@@ -1,7 +1,7 @@
 /**
  * Globals that must exist before any module is imported.
  *
- * onejs-react's components.tsx calls useExtensions(CS.UnityEngine.ImageConversion)
+ * onejs-react's image-cache.ts calls useExtensions(CS.UnityEngine.ImageConversion)
  * at module scope, so importing oj's index touches CS before a single test runs.
  * In the real container QuickJSBootstrap installs these long before a game
  * bundle is evaluated; here a permissive stub is enough.

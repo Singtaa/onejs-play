@@ -18,8 +18,7 @@ interface Shape {
     tone: string
 }
 
-// A body's size is fixed when the world is built, so the variety is baked in
-// here rather than chosen at the moment something is dropped.
+// Each slot's element and the body made on its first drop share a shape and size.
 const SHAPE_CYCLE: Shape[] = []
 for (let i = 0; i < SHAPES; i++) {
     const kind = i % 3 === 0 ? "box" : "circle"

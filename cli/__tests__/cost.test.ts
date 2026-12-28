@@ -5,7 +5,7 @@ describe("a run's GPU cores, read from oj test's output", () => {
     it("reads the GPU process's cores from the cost line", () => {
         expect(gpuCores("[2.1 s] [ojplay] passed\n[3.0 s] [ojplay] chrome's CPU over its 10.0 s: GPU 24.5 s (2.45 cores), renderer 5.0 s (0.50 cores)\n")).toBe(2.45)
         expect(gpuCores("[ojplay] chrome's CPU over its 4.0 s: renderer 3.0 s (0.75 cores), GPU 1.0 s (0.25 cores)")).toBe(0.25)
-        // As oj test says it, with the frame rate between the length and the processes.
+        // As ojplay test says it, with the frame rate between the length and the processes.
         expect(gpuCores("[0.0 s] [ojplay] chrome's CPU over its 6.3 s at 6.4 frames a second: GPU 4.8 s (0.77 cores), renderer 1.8 s (0.29 cores)")).toBe(0.77)
     })
 

@@ -14,13 +14,13 @@ import { gpuCores, starved } from "./__tests__/cost"
 import { sweepPart } from "./__tests__/sweep-part"
 
 /**
- * `oj test` over every example, and over the CLI's own fixtures, in the real
+ * `ojplay test` over every example, and over the CLI's own fixtures, in the real
  * container in the CLI's own headless Chrome.
  *
- * Three examples (fireworks, one-note, wordie) failed `oj test` for months
+ * Three examples (fireworks, one-note, wordie) failed `ojplay test` for months
  * while every unit test passed, because nothing ran them (#3). So each one is
  * run here the way an author runs it: its playtest.mjs when it has one, and
- * otherwise `oj test` with no script, which boots it, lets it run and fails
+ * otherwise `ojplay test` with no script, which boots it, lets it run and fails
  * on a console error, an asset the site would not serve, or a crowded or
  * misaligned row. A failure prints the command's own output.
  *
@@ -31,7 +31,7 @@ import { sweepPart } from "./__tests__/sweep-part"
 const ROOT = path.resolve(import.meta.dirname, "..")
 const OJ = path.join(ROOT, "cli", "oj.mjs")
 
-/** Folders `oj test` can run: a manifest or an index beside it. */
+/** Folders `ojplay test` can run: a manifest or an index beside it. */
 function cartsIn(dir: string): string[] {
     return fs.readdirSync(dir, { withFileTypes: true })
         .filter((e) => e.isDirectory())
@@ -61,7 +61,7 @@ function playtestOf(dir: string): string | null {
 const RUN_MS = 180_000
 
 /**
- * Stops a run the way Ctrl-C would, so `oj test` closes its browser on the
+ * Stops a run the way Ctrl-C would, so `ojplay test` closes its browser on the
  * way out. Windows has no such signal; a tree kill takes the browser with it.
  */
 function interrupt(pid: number) {
@@ -70,7 +70,7 @@ function interrupt(pid: number) {
 }
 
 /**
- * Runs `oj test` and resolves to its exit code and everything it printed,
+ * Runs `ojplay test` and resolves to its exit code and everything it printed,
  * each line stamped with the seconds since the run began, and a last line for
  * when the process exited. A run past RUN_MS is interrupted and fails with
  * what it printed so far, rather than holding the suite until vitest's own
@@ -174,7 +174,7 @@ function manifestOf(dir: string): Record<string, unknown> {
 }
 
 /**
- * One cart through the sweep: run with `oj test` against the live runtime,
+ * One cart through the sweep: run with `ojplay test` against the live runtime,
  * unless its oj.json names a runtime line the live one is older than. An
  * example written for the next line uses API the live runtime does not have,
  * so it waits for that line, and runs by itself once the line is live.
@@ -214,7 +214,7 @@ function latestTimer(from: number, to: number): number {
 /** The carts that waited for a newer runtime line than the live one, and which. */
 const waited: string[] = []
 
-/** One run's browser start, as `oj test` printed it, and the run's own length. */
+/** One run's browser start, as `ojplay test` printed it, and the run's own length. */
 type Start = { name: string, portS: number | null, pageS: number | null, rendererS: number | null, runS: number, beganS: number, gpu: number | null }
 const starts: Start[] = []
 
@@ -356,8 +356,8 @@ describe("the CLI's own browser", () => {
     }, 60_000)
 
     // How the sweep stops a run that overstays, and what Ctrl-C does. The
-    // browser has its own process group on Mac and Linux, so an oj that just
-    // died left it running. Windows has no SIGTERM; a tree kill covers it.
+    // browser has its own process group on Mac and Linux, so it kept running
+    // when ojplay died. Windows has no SIGTERM and uses a tree kill.
     it.skipIf(process.platform === "win32")("closes its browser when oj test is interrupted", async () => {
         const script = path.join(makeTemp("oj-hang-"), "hang.playtest.mjs")
         fs.writeFileSync(script, [

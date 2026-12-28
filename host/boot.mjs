@@ -2,7 +2,7 @@
  * The script that boots the container and loads a game into it.
  *
  * Two documents run a game: the sandbox document on a game's own origin, and
- * the page `oj run` serves on a developer's machine. They differ in where the
+ * the page `ojplay run` serves on a developer's machine. They differ in where the
  * container's files are, how the bundle arrives, and whom they tell when the
  * game is up; they must not differ in how the container is booted and handed
  * the game, because that is the contract with the container app

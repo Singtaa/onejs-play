@@ -343,8 +343,8 @@ describe("the browser", () => {
         expect(keyEvent("keyUp", "Enter")).toEqual({ type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
     })
 
-    // CI ran Node 20 for months, where every oj run died on "WebSocket is
-    // not defined"; nothing noticed until npm test started running oj test.
+    // CI ran Node 20 for months. Every `ojplay run` died on "WebSocket is
+    // not defined", unseen until npm test started running `ojplay test`.
     it("refuses a Node without the global WebSocket before starting Chrome", async () => {
         vi.stubGlobal("WebSocket", undefined)
         try {
@@ -830,7 +830,7 @@ describe("a cart moved from Assets/<Name>/~ to the project root (init --from-uni
 
             const second = fromUnity(root)
             expect(second.status, second.stderr).toBe(0)
-            // oj reports on stderr, as every [ojplay] line does.
+            // ojplay reports on stderr, as every [ojplay] line does.
             expect(second.stderr).toContain("nothing of init --unity's is left here, so nothing was changed")
             expect(second.stderr).not.toContain("changed since init --unity wrote it")
             expect(snapshot(root)).toEqual(before)
@@ -903,7 +903,7 @@ describe("a clone's files in a Unity project", () => {
 })
 
 describe("the scaffold's pins", () => {
-    // `oj init` writes this package.json into every new game. A pin a minor
+    // `ojplay init` writes this package.json into every new game. A pin a minor
     // behind the package it names installs the release before it, which in
     // 0.x is a different API; one the installed version does not satisfy
     // cannot install at all.

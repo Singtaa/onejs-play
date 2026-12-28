@@ -4,7 +4,7 @@
  * A game's repository is two files, index.tsx and oj.json: the site builds
  * it, so nothing about a build system belongs in it, and the editor's file
  * tree is the game and nothing else. What a terminal needs (a package.json
- * to install types and the oj command, a tsconfig, declarations for the
+ * to install types and the ojplay command, a tsconfig, declarations for the
  * virtual modules) is local tooling, written here and excluded from git
  * through .git/info/exclude, so it is ignored like node_modules without a
  * .gitignore joining the two files. Run `npx ojplay init` (or `ojplay init`) in a fresh clone; the package is
