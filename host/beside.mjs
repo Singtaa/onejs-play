@@ -14,25 +14,36 @@
  * frame's address ends in `?apart`, and only that one is served with it. A browser without the
  * header says so (`apart` below), and the page swaps in place as it always did.
  *
+ * THE PAGE AROUND THE TWO IS ON ANOTHER ORIGIN, or it shares the first frame's thread: it holds the
+ * mouse for a cart that asked for it, and the mouse stood still for half a second at every second
+ * save, while new code started in that frame (issue #31). `ojplay run` serves it on a second port with
+ * this same header, as two ports are one site and one site's pages share a process without it (504 ms
+ * of work in the first frame cost such a page 501 ms without the header, 4 ms with it); the site
+ * serves it from a host of its own. What a cart keeps in the browser belongs to the frames' origin and
+ * to the site at the top, and neither has moved. Two names for this machine, `localhost` around
+ * `127.0.0.1`, would be two sites, and the saves would be gone.
+ *
  * Like the boot (boot.mjs), these are source text a document inlines, since `ojplay run` and the
  * site's editor both need them.
  */
 
-/** The header for the frame at `?apart`, and only for that one. */
+/** The header for the frame at `?apart`, and for a page around the two that is of the frames' site; never for the first frame. */
 export const APART = { "document-isolation-policy": "isolate-and-credentialless" }
 
 /** How long the old sound takes to leave and the new one to arrive, in seconds. */
 const FADE = 0.06
 
 /**
- * What a frame runs: `containerBoot`'s `bundle` and `report`, and the answers to the page's words.
- * The page is on the frame's own origin.
+ * What a frame runs: `containerBoot`'s `bundle` and `report`, and the answers to the words of the
+ * page around it, which is at the origin `page` and is the only one heard. A document that can fetch
+ * the cart's stored build itself declares `function storedBundle()`, for a page that has none to give
+ * (`first()` without a source).
  *
  * Unity connects every sound to `audioContext.destination`, so a volume of ours stands there: a
  * cart nobody sees yet is silent, and a swap is a short crossfade, whatever volumes the cart sets.
  */
-export const BESIDE_FRAME = String.raw`
-const HOST = location.origin
+export const besideFrame = (page) => String.raw`
+const HOST = ${JSON.stringify(page)}
 const tell = (type, payload = {}) => parent.postMessage({ source: "oj-frame", type, payload }, HOST)
 const volumes = new Set()
 let audible = false
@@ -141,8 +152,8 @@ addEventListener("error", (e) => tell("console", { level: "error", text: e.error
 addEventListener("unhandledrejection", (e) => tell("console", { level: "error", text: "Uncaught (in promise) " + (e.reason && e.reason.stack || e.reason) }))
 
 const words = {
-    /* The first game, or null for a container kept ready. */
-    first({ source }) { audible = source !== null; first(source) },
+    /* The first game, null for a container kept ready, or "stored" for the build this document can fetch. */
+    first({ source, stored }) { audible = source !== null; first(stored ? storedBundle() : source) },
     leave() {
         const alone = heavy() || sockets.size > 0
         const left = alone ? null : __ojPlay.beside.leave((frame) => tell("frames", { frames: [frame] }))
@@ -216,7 +227,7 @@ tell("here")
  * frames and answers `{ first, saving, calm, swap, failed, ask, post }`.
  *
  * `frame` is the address of the first frame, and `apart` of the second, which has `apart` in its
- * query; `into` is the element they go in. `hear(type, payload)` gets what the cart logs
+ * query, both on one origin that is not the page's own; `into` is the element they go in. `hear(type, payload)` gets what the cart logs
  * ("console"), and `relay(message, shown)` whatever else a frame posts here, with whether it is
  * the one on screen. With `warm` the second container starts soon after the first; without, with
  * the first save, which then takes a container's start longer.
@@ -227,7 +238,7 @@ tell("here")
  */
 export const BESIDE_PAGE = String.raw`
 function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }) {
-    const origin = location.origin
+    const origin = new URL(frame, location.href).origin
     const LONGEST = 20000
     let shown = null
     let spare = null
@@ -337,7 +348,7 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
             if (e.source !== element.contentWindow || e.origin !== origin || !e.data) return
             if (e.data.source !== "oj-frame") return relay(e.data, made === shown)
             const { type, payload } = e.data
-            if (type === "here") made.say("first", { source })
+            if (type === "here") made.say("first", { source, stored: source === undefined })
             if (type === "ready" || type === "empty") { made.apart = payload.apart; made.beside = payload.beside }
             if (type === "frames") { if (made.frames) made.frames(payload); return }
             if (type === "console") return hear(type, payload)
@@ -474,7 +485,7 @@ function makeBeside({ frame, apart, into, hear, relay = () => {}, warm = false }
     }
 
     return {
-        /** The cart's first start. Resolves to its ms. */
+        /** The cart's first start, from its source or, without one, the build its frame can fetch. Resolves to its ms. */
         async first(source) {
             shown = open(source, frame)
             put(shown, "shown")

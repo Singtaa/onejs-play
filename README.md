@@ -79,7 +79,7 @@ Beside `src/`, two folders that are not the runtime:
 |---|---|
 | `build/` | `game.mjs`, the one builder every game is built with (the site on publish and on Run, `ojplay build`, the shipped-games script), and `externals.json`, the modules the container provides. A cart's `.module.uss` is named, and its classes hashed, by its whole path in the cart. The esbuild instance is a parameter, wasm in the Worker and native here. `show-sites.mjs` tags each call to oj's `show` with its line, for the site's builds only. |
 | `cli/` | The `oj` command line, the package's `bin`. |
-| `host/` | `boot.mjs`, the script that boots the container and hands it a game, inlined by the site's sandbox document and by the page `ojplay run` serves. One copy of the contract with `__ojPlay.load`; the two documents differ only in where the runtime is, how the bundle arrives and whom they tell. It also gives a gamepad to the document that has the focus and to no other (`gamepadsFollowFocus`): a browser shows every page the same pad, so a cart in one tab played on while somebody typed or played in another. `beside.mjs` is the page that holds a running cart and a second container for its new code, with the bar over them, and what each of the two frames runs; the site's editor and `ojplay run --watch` both serve it. The second frame makes the running cart's shaders and pipelines ahead of time (`prepare`, the container's `__ojPrewarm`), and the page plays the bar and the change once unseen as soon as it can: the browser makes pipelines of its own for both, and either would stop the picture at the first change. |
+| `host/` | `boot.mjs`, the script that boots the container and hands it a game, inlined by the site's sandbox document and by the page `ojplay run` serves. One copy of the contract with `__ojPlay.load`; the two documents differ only in where the runtime is, how the bundle arrives and whom they tell. It also gives a gamepad to the document that has the focus and to no other (`gamepadsFollowFocus`): a browser shows every page the same pad, so a cart in one tab played on while somebody typed or played in another. `beside.mjs` is the page that holds a running cart and a second container for its new code, with the bar over them, and what each of the two frames runs; the site's editor and `ojplay run --watch` both serve it, from an origin other than the cart's, so the page has a thread of its own and the mouse it holds for a cart never waits for new code. The second frame makes the running cart's shaders and pipelines ahead of time (`prepare`, the container's `__ojPrewarm`), and the page plays the bar and the change once unseen as soon as it can: the browser makes pipelines of its own for both, and either would stop the picture at the first change. |
 
 Everything above the `container.ts` line is reachable from a game. Everything
 below it is the host's, and a game bundle cannot see it: `oj` is the package
@@ -1123,7 +1123,11 @@ inside that call (`flushSync`), so the old picture stays until the new one
 replaces it; the Play editor's Run swaps the same way. A save under `--watch`
 keeps the cart's state where the new code still fits it, and what `useKept`
 hands on (onejs-react's README says what is kept), so a local build keeps
-component names (`keepNames`). It exits 1 if the cart logged a console error, `Property not
+component names (`keepNames`). From 1.18.0 on the new build starts beside the
+running one, in a second frame (`host/beside.mjs`). The page around the two is
+at a port of its own, which `/` sends the browser to, and the cart stays at the
+address it has without `--watch`, so what it saved in the browser is there in
+both. It exits 1 if the cart logged a console error, `Property not
 found` included.
 
 The command ends through `leave` (`cli/closing.mjs`), which lets its words out

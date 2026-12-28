@@ -5,8 +5,8 @@ export interface GameCspOptions {
     beacon?: { script: string, report: string } | null
     /** Framable by any page: the embed case. Otherwise by the site only. */
     anywhere?: boolean
-    /** One of a cart's two documents, or the page on its own origin that holds them (host/beside.mjs). */
-    beside?: boolean
+    /** For one of a cart's two documents, the origin of the page that holds them (host/beside.mjs). */
+    within?: string | null
 }
 
 /** The Content Security Policy a game runs under, on its own origin and on `ojplay run`'s page alike. */
