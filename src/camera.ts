@@ -88,11 +88,10 @@
  * marched along the `ground`, a height function for a world whose colliders
  * are only near the player. A hit facing up is ground, any steeper a wall. A
  * wall brings the camera in at once, so it never hides the target. The ground
- * comes in on a slower timing of its own, and at once when the view turns or
- * the camera would stand in it. While it eases in, the way back is held clear
- * of the ground and not of `clearance`, so it can pass a sharp crest a few
- * centimetres nearer than `clearance` for about a quarter of a second, never
- * through it. Both go out over 0.4 s. Held short for a
+ * comes in on a slower timing of its own. While the camera eases in,
+ * the line may graze a slope. With `ground`, what the camera looks at
+ * eases higher as the line nears a crest. If the line would still cut
+ * through, the camera comes in at once. Both go out over 0.4 s. Held short for a
  * while, the zoom itself comes in behind the camera and is given back a second
  * after nothing is in the way, so a slope does not push the camera in and out
  * with every step; a wheel notch, a pinch or a written `distance` forgets it.
@@ -394,6 +393,8 @@ export interface FollowState extends OrbitView {
     clearFor: number
     /** The ground's limit, eased on its own timing; Infinity while the ground is not in the way. */
     groundReach: number
+    /** Extra lift while the line eases over a crest. */
+    crestLift: number
     /** The camera's limit, eased; Infinity while nothing is in the way, so the camera is at the zoom. */
     limit: number
     /** What it looks at: the pivot, raised where the camera comes close to the ground. */
@@ -481,7 +482,7 @@ const GOLDEN = (Math.sqrt(5) - 1) / 2
 /**
  * With `ground`, the pivot rises where the camera would come within
  * LIFT_NEAR clearances of the ground under it, by up to LIFT_MAX clearances
- * (0.6 m and 1.4 m at the default 0.4).
+ * (0.6 m and 1.4 m at the default 0.4). A crest can add as much again.
  */
 const LIFT_NEAR = 1.5
 const LIFT_MAX = 3.5
@@ -512,7 +513,7 @@ export interface FollowStepOptions {
 export function newFollowState(view: OrbitView, aimed: boolean = true): FollowState {
     const pivot: Vec3 = [0, 0, 0]
     return {
-        ...view, heading: view.yaw, forward: false, pivot, reach: view.distance, zoom: view.distance, debt: 0, clearFor: 0, groundReach: Infinity, limit: Infinity,
+        ...view, heading: view.yaw, forward: false, pivot, reach: view.distance, zoom: view.distance, debt: 0, clearFor: 0, groundReach: Infinity, crestLift: 0, limit: Infinity,
         look: pivot, eye: orbitEye(pivot, view),
         of: null, own: null, filter: undefined, lastYaw: 0, lastAt: [0, 0, 0], dragging: false, lastViewYaw: view.yaw, lastViewPitch: view.pitch,
         snapReach: false, started: false, aimed,
@@ -661,10 +662,18 @@ export function followOn(s: FollowState, drag: Readonly<DragFrame>, target: Foll
     const want = Math.min(raw, s.zoom)
     if (want < at) at = s.snapReach || wall <= want || turning ? want : at + (want - at) * ease(GROUND_IN_SECONDS)
     else at = s.snapReach ? want : at + (want - at) * ease(REACH_OUT_SECONDS)
-    // Easing in, or held out by the ground's eased limit, the camera may graze a slope, never pass through it: where the line to it dips under the ground itself, it comes to the ground's limit at once.
-    if (line !== null && at > marched && !lineClear(line, at, liftTo(at, groundAt(line, at)), 0, clearance)) {
-        if (groundRaw < s.zoom) s.groundReach = Math.min(s.groundReach, groundRaw)
-        at = Math.min(want, groundRaw)
+    // Aim for twice the missing clearance so the eased lift can keep up.
+    // If the line still cuts the slope, come in at once.
+    const back = Math.min(at, s.zoom)
+    if (line === null) s.crestLift = 0
+    else if (back > marched || s.crestLift > 0) {
+        const margin = back > marched ? lineMargin(line, back, liftTo(back, groundAt(line, back)), clearance) : Infinity
+        const extra = clamp(2 * (clearance - margin), 0, LIFT_MAX * clearance)
+        const raised = s.crestLift + (extra - s.crestLift) * ease(extra > s.crestLift ? GROUND_IN_SECONDS : GROUND_LIMIT_IN_SECONDS)
+        if (margin + raised < 0) {
+            s.groundReach = Math.min(s.groundReach, groundRaw)
+            at = Math.min(want, groundRaw)
+        } else s.crestLift = raised < 1e-6 && extra === 0 ? 0 : raised
     }
     s.limit = raw >= s.zoom && at >= s.zoom - 1e-3 ? Infinity : at
     s.reach = Math.max(Math.min(MIN_REACH, s.zoom), Math.min(s.zoom, at, wall))
@@ -683,7 +692,7 @@ export function followOn(s: FollowState, drag: Readonly<DragFrame>, target: Foll
 
     // The camera stands straight back from what it looks at, over the line's own ground at its reach.
     const under = line === null ? 0 : groundAt(line, s.reach)
-    const lift = line === null ? 0 : liftTo(s.reach, under)
+    const lift = line === null ? 0 : liftTo(s.reach, under) + s.crestLift
     s.look = lift > 0 ? [s.pivot[0], s.pivot[1] + lift, s.pivot[2]] : s.pivot
     s.eye = orbitEye(s.look, s, s.reach)
     // The camera never stands lower than clearance over the ground.
@@ -781,27 +790,25 @@ function liftAt(l: GroundLine, s: number, under: number, clearance: number): num
 }
 
 /**
- * Whether the line to a camera `distance` back, raised by `lift`, keeps
- * `clearance` over the ground at every point read and at the camera. Where
- * the line comes nearer the ground than `near` at a point read, nearer than
- * at the points either side, the lowest it comes between those two is found
- * by GROUND_REFINES golden sections, so a crest that rises between two points
- * read is still seen.
+ * Least height of the lifted line above the ground. At a low point within
+ * `clearance`, refine between its neighbours by golden sections. Stop as
+ * soon as even the full lift would leave the line under the ground.
  */
-function lineClear(l: GroundLine, distance: number, lift: number, clearance: number, near: number): boolean {
-    if (l.cave) return true
+function lineMargin(l: GroundLine, distance: number, lift: number, clearance: number): number {
     const margin = (s: number) => lineY(l, s) + lift - groundAt(l, s)
     // The points read: the pivot, the march's points short of the camera, and the camera.
     let last = 0
     while (groundPoint(last + 1) < distance) last++
     const at = (k: number) => (k > last ? distance : groundPoint(k))
     const m: number[] = [lineY(l, 0) + lift - l.under]
+    let least = m[0]!
     for (let k = 1; k <= last + 1; k++) {
         m[k] = k > last ? margin(distance) : lineY(l, groundPoint(k)) + lift - heightAt(l, k)
-        if (m[k]! < clearance) return false
+        least = Math.min(least, m[k]!)
+        if (least < -LIFT_MAX * clearance) return -Infinity
     }
     for (let k = 1; k <= last; k++) {
-        if (m[k]! >= near || m[k]! > m[k - 1]! || m[k]! > m[k + 1]!) continue
+        if (m[k]! >= clearance || m[k]! > m[k - 1]! || m[k]! > m[k + 1]!) continue
         // Golden sections for the least margin between the points either side.
         let a = at(k - 1), b = at(k + 1)
         let c = b - GOLDEN * (b - a), d = a + GOLDEN * (b - a), mc = margin(c), md = margin(d)
@@ -809,9 +816,10 @@ function lineClear(l: GroundLine, distance: number, lift: number, clearance: num
             if (mc < md) { b = d; d = c; md = mc; c = b - GOLDEN * (b - a); mc = margin(c) }
             else { a = c; c = d; mc = md; d = a + GOLDEN * (b - a); md = margin(d) }
         }
-        if (Math.min(mc, md) < clearance) return false
+        least = Math.min(least, mc, md)
+        if (least < -LIFT_MAX * clearance) return -Infinity
     }
-    return true
+    return least
 }
 
 /**
@@ -1108,8 +1116,8 @@ export interface FollowOptions {
     /**
      * The ground's height at any x and z, for a world whose colliders are
      * only near the player, as a streamed terrain's are. The camera keeps
-     * `clearance` above it all the way back, lifts what it looks at when it
-     * comes close over it, and never goes under it. None by default.
+     * `clearance` above it and lifts what it looks at over a crest. The line
+     * may graze the ground while easing in. None by default.
      */
     ground?: GroundHeight | null
     /**

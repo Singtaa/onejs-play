@@ -1012,6 +1012,55 @@ describe("a follow camera's feel", () => {
         for (let i = 0; i < 120; i++) go()
     })
 
+    it.each([60, 144])("keeps the line clear and eases over smooth crests at %i steps a second", hz => {
+        for (const [width, speed, distance] of [[3, 6, 10], [5, 7, 11], [7, 8, 12]] as const) {
+            const hill = (z: number) => 1.4 * width * Math.cos(z / width)
+            const o: FollowOptions = { distance, ground: (_, z) => hill(z), clearance: 0.26, behind: "moving", turnWith: true }
+            for (const phase of [0, 0.25, 0.75]) {
+                const me = { position: [0, 0, 0] as Vec3, yaw: 0 }
+                const c = new FollowController(me, o)
+                let last = 0, lastY = 0, inward = 0, vertical = 0, gap = Infinity
+                for (let i = 0; i < 4 * hz; i++) {
+                    const z = -3 + (i + phase) * speed / hz
+                    me.position = [0, hill(z), z]
+                    c.camera.pitch = Math.min(29, 25 + 3 * i / hz)
+                    c.frame(1 / hz, me, o, frameOf(source()))
+                    const e = c.camera.eye, l = c.camera.target
+                    for (let k = 0; k <= 1000; k++) {
+                        const t = k / 1000
+                        gap = Math.min(gap, l[1] + (e[1] - l[1]) * t - hill(l[2] + (e[2] - l[2]) * t))
+                    }
+                    const d = Math.hypot(e[1] - me.position[1], e[2] - z)
+                    if (i > 0) {
+                        inward = Math.max(inward, (last - d) * hz)
+                        vertical = Math.max(vertical, Math.abs(lastY - l[1]) * hz)
+                    }
+                    last = d
+                    lastY = l[1]
+                }
+                const pass = `width ${width}, phase ${phase}`
+                expect(gap, pass).toBeGreaterThanOrEqual(0)
+                // At width 3 with a gentler slope of 1.1 in 1 the camera already comes in at 27 m/s.
+                // Allow a fifth more here. The body itself falls at up to 11.2 m/s.
+                expect(inward, pass).toBeLessThan(32)
+                expect(vertical, pass).toBeLessThan(16)
+            }
+        }
+    })
+
+    it("jumps in when a sudden cliff leaves no clear line while easing", () => {
+        const ground = (_: number, z: number) => z < -10 ? 30 : 0
+        const me = { position: [0, 0, 0] as Vec3, yaw: 0 }
+        const o: FollowOptions = { distance: 10, pitch: 0, ground }
+        const c = new FollowController(me, o)
+        c.frame(1 / 60, me, o, frameOf(source()))
+        expect(eyeDistance(c)).toBe(10)
+        me.position = [0, 0, -3]
+        c.frame(1 / 60, me, o, frameOf(source()))
+        expect(c.camera.eye[2]).toBeGreaterThanOrEqual(-10)
+        expect(eyeDistance(c)).toBeLessThanOrEqual(7)
+    })
+
     it("lifts what it looks at when the camera comes close over the ground, and stays clear of it", () => {
         const me = { position: [0, 0, 0] as Vec3, yaw: 0 }
         const flat = () => 0
